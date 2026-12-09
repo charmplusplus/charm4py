@@ -104,6 +104,11 @@ def run_child(kind, launcher=True, signals=1):
 def check(what, expected, kind, **kw):
     rc, n, left, out = run_child(kind, **kw)
     if rc != expected or left or (kind == 'busy' and 'KeyboardInterrupt' not in out):
+        for pid in left:   # leave nothing spinning on a failed run
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
         charm.abort('FAIL sigint: %s ended with %s after %d SIGINT (expected %s), processes '
                     'left: %s; its output:\n%s' % (what, rc, n, expected, left, out[-3000:]))
     print('PASS sigint: %s: %s after %d SIGINT' % (what, rc, n))

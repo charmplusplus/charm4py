@@ -335,13 +335,9 @@ class Charm(object):
             error = sys.exc_info()[1]
         if isinstance(error, KeyboardInterrupt) and not self.interactive:
             # Ctrl-C: end this process as SIGINT ends a program, without an abort
-            # (exit status 130; the launcher stops the rest of the job). A
-            # KeyboardInterrupt from an idle PE (_ckdyn's signal poll) has no traceback.
-            if error.__traceback__ is not None:
-                print('----------------- Python Stack Traceback PE ' + str(self.myPe()) + ' -----------------')
-                traceback.print_tb(error.__traceback__, limit=None)
-                print('KeyboardInterrupt')
-            _ckdyn.die_of_sigint()
+            # (exit status 130; the launcher stops the rest of the job), after
+            # printing the traceback on stderr as hook_abort does
+            _ckdyn.die_of_sigint(error)
         if not self.interactive:
             if hasattr(error, 'remote_stacktrace'):
                 origin, stacktrace = error.remote_stacktrace

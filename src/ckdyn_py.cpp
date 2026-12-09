@@ -309,22 +309,30 @@ std::string exception_text() {
   std::_Exit(128 + SIGINT);
 }
 
+// The KeyboardInterrupt exc (stolen; may be NULL) escaped: print its traceback on
+// stderr, if it has one (one raised by poll_signals on an idle PE has none), then
+// die_of_sigint. Used by hook_abort and, through _ckdyn.die_of_sigint, by
+// charm.handleGeneralError, so both print the same.
+[[noreturn]] void die_of_keyboard_interrupt(PyObject *exc) {
+  PyObject *tb = exc ? PyException_GetTraceback(exc) : nullptr;
+  if (tb) {
+    Py_DECREF(tb);
+    restore_exc(exc);
+    std::string text = "----------------- Python Stack Traceback PE " + std::to_string(CkDynMyPe()) +
+                       " -----------------\n" + exception_text();
+    flush_stdio();   // what the PE printed before comes first
+    fputs(text.c_str(), stderr);
+  } else {
+    Py_XDECREF(exc);
+  }
+  die_of_sigint();
+}
+
 // An exception escaped a hook: report it through charm._error and abort. A
 // KeyboardInterrupt (Ctrl-C while Python code ran, or found by poll_signals) prints
 // its traceback, if it has one, and ends the process with SIGINT instead.
 [[noreturn]] void hook_abort(const char *where) {
-  if (PyErr_ExceptionMatches(PyExc_KeyboardInterrupt)) {
-    PyObject *exc = fetch_exc();
-    PyObject *tb = exc ? PyException_GetTraceback(exc) : nullptr;
-    if (tb) {
-      restore_exc(exc);
-      fputs(exception_text().c_str(), stderr);
-      Py_DECREF(tb);
-    } else {
-      Py_XDECREF(exc);
-    }
-    die_of_sigint();
-  }
+  if (PyErr_ExceptionMatches(PyExc_KeyboardInterrupt)) die_of_keyboard_interrupt(fetch_exc());
   std::string text = std::string("charm4py._ckdyn: exception in ") + where + ":\n" + exception_text();
   bool reported = false;
   if (c_error) {
@@ -3553,7 +3561,8 @@ NB_MODULE(_ckdyn, m) {
   m.def("wall_timer", []() { return CkDynWallTimer(); });
   m.def("exit", &mod_exit, nb::arg("code") = 0);
   m.def("abort", [](const std::string &msg) { flush_stdio(); CkDynAbort(msg.c_str()); });
-  m.def("die_of_sigint", [] { die_of_sigint(); });
+  m.def("die_of_sigint", [](nb::handle exc) { die_of_keyboard_interrupt(exc.is_none() ? nullptr : Py_NewRef(exc.ptr())); },
+        nb::arg("exc").none() = nb::none());
   m.def("printf", [](const std::string &text) { CkDynPrintf(text.c_str()); });
   m.def("num_physical_nodes", []() { return CkDynNumPhysicalNodes(); });
   m.def("physical_node_id", [](int pe) { return CkDynPhysicalNodeID(pe); });
