@@ -33,6 +33,7 @@
 
 #include "ckdyn.h"
 
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -181,6 +182,7 @@ PyObject *k_block, *k_bcast, *k_bcastret, *k_creation, *k_is_ray, *k_custom_redu
     *k_sid, *k_constrained;
 
 bool g_profiling = false, g_copy_arrays = false, g_auto_flush = true, g_in_register = false, g_started = false;
+bool g_poll_signals = false;   // mod_start: arm poll_signals (not in interactive mode)
 CkDynHooks g_hooks;
 
 // ---------------------------------------------------------------------------
@@ -288,8 +290,41 @@ std::string exception_text() {
   return out;
 }
 
-// An exception escaped a hook: report it through charm._error and abort.
+// Ctrl-C ends the process the way it ends a C program, and as Python does after an
+// uncaught KeyboardInterrupt: stdout and stderr are flushed and the process is killed
+// by SIGINT, so a shell sees 130 and the launcher (charmrun.start, lcrun) stops the
+// rest of the job. The GIL is held. A coordinated CkDynExit is not attempted: every
+// process of the job usually gets the signal at once, and the job may be deadlocked.
+[[noreturn]] void die_of_sigint() {
+  flush_stdio();
+  fflush(nullptr);
+  signal(SIGINT, SIG_DFL);
+#ifndef _WIN32
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGINT);
+  pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+#endif
+  raise(SIGINT);
+  std::_Exit(128 + SIGINT);
+}
+
+// An exception escaped a hook: report it through charm._error and abort. A
+// KeyboardInterrupt (Ctrl-C while Python code ran, or found by poll_signals) prints
+// its traceback, if it has one, and ends the process with SIGINT instead.
 [[noreturn]] void hook_abort(const char *where) {
+  if (PyErr_ExceptionMatches(PyExc_KeyboardInterrupt)) {
+    PyObject *exc = fetch_exc();
+    PyObject *tb = exc ? PyException_GetTraceback(exc) : nullptr;
+    if (tb) {
+      restore_exc(exc);
+      fputs(exception_text().c_str(), stderr);
+      Py_DECREF(tb);
+    } else {
+      Py_XDECREF(exc);
+    }
+    die_of_sigint();
+  }
   std::string text = std::string("charm4py._ckdyn: exception in ") + where + ":\n" + exception_text();
   bool reported = false;
   if (c_error) {
@@ -1871,6 +1906,31 @@ void h_deliver_many(void *, void **handles, int n, int ep, uint32_t, uint32_t ep
 // ---------------------------------------------------------------------------
 // Other hooks (SPEC 2.2)
 
+// Python runs a signal's handler (for SIGINT, the default one raises KeyboardInterrupt)
+// only when the main thread runs Python code, and a PE waiting for messages runs
+// none: Ctrl-C did not stop an idle or deadlocked job. This timer runs the handlers
+// of signals that have arrived, every kSignalPollMs, as Python's own loop would. An
+// exception they raise is handled as one escaping an entry method
+// (charm._process_exception): SystemExit exits, KeyboardInterrupt ends the process
+// with SIGINT (charm.handleGeneralError), another aborts. Armed by h_register_classes
+// in every process, unless in interactive mode, where the console handles Ctrl-C.
+constexpr double kSignalPollMs = 100;
+
+void poll_signals(void *, double) {
+  {
+    Gil g;
+    if (PyErr_CheckSignals() < 0) {
+      PyObject *exc = fetch_exc();
+      PyObject *epo = PyLong_FromLong(-1);
+      PyObject *r = epo ? call(c_process_exception, {Py_None, epo, exc ? exc : Py_None}) : nullptr;
+      Py_XDECREF(epo); Py_XDECREF(exc);
+      if (!r) hook_abort("a signal handler");
+      Py_DECREF(r);
+    }
+  }
+  CkDynCallAfter(poll_signals, nullptr, kSignalPollMs);
+}
+
 void h_register_classes(void *) {
   // One PE per process until step 7 (the GIL and the runtime's per-PE threads).
   // CkDynStart does not return, so no Python exception can reach the program
@@ -1894,6 +1954,7 @@ void h_register_classes(void *) {
     hook_abort("charm.registerMainModule");
   }
   Py_DECREF(r);
+  if (g_poll_signals) CkDynCallAfter(poll_signals, nullptr, kSignalPollMs);
 }
 
 void h_mainchare(void *, void **handle_out, const CkDynTarget *t, int argc, char **argv) {
@@ -2825,8 +2886,10 @@ bool option_true(const char *name) {
   return t != 0;
 }
 
-void mod_start(nb::list argv) {
+// signals: run Python's signal handlers while the scheduler waits (see poll_signals)
+void mod_start(nb::list argv, bool signals) {
   if (!g_charm) throw CkDynError("_ckdyn.start before _ckdyn.init");
+  g_poll_signals = signals;
   if (option_true("remote_exec")) CkDynAllowLateRegistration();
   g_profiling = option_true("profiling");
   g_copy_arrays = option_true("copy_received_arrays");
@@ -3466,7 +3529,7 @@ NB_MODULE(_ckdyn, m) {
   // functions
   m.def("init", &mod_init, nb::arg("charm"), nb::arg("options"), nb::arg("future_type").none() = nb::none(),
         nb::arg("remote_future").none() = nb::none(), nb::arg("collective_future_type").none() = nb::none());
-  m.def("start", &mod_start, nb::arg("argv"));
+  m.def("start", &mod_start, nb::arg("argv"), nb::arg("signals") = true);
   m.def("register_class", &mod_register_class, nb::arg("cls"), nb::arg("kind"), nb::arg("ndims"), nb::arg("entries"),
         nb::arg("name").none() = nb::none());
   m.def("set_proxy_class", &mod_set_proxy_class);
@@ -3490,6 +3553,7 @@ NB_MODULE(_ckdyn, m) {
   m.def("wall_timer", []() { return CkDynWallTimer(); });
   m.def("exit", &mod_exit, nb::arg("code") = 0);
   m.def("abort", [](const std::string &msg) { flush_stdio(); CkDynAbort(msg.c_str()); });
+  m.def("die_of_sigint", [] { die_of_sigint(); });
   m.def("printf", [](const std::string &text) { CkDynPrintf(text.c_str()); });
   m.def("num_physical_nodes", []() { return CkDynNumPhysicalNodes(); });
   m.def("physical_node_id", [](int pe) { return CkDynPhysicalNodeID(pe); });
