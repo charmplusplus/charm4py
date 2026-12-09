@@ -62,6 +62,7 @@ Example
         @coro
         def work(self):
             for i in range(NUM_ITER):
+                x, y, z = self.thisIndex[0], i, 2 * i  # ... data to send ...
                 for ch in self.channels:
                     ch.send(x, y, z)
 

@@ -12,6 +12,12 @@ Charm4py
 .. image:: https://img.shields.io/pypi/v/charm4py.svg
        :target: https://pypi.python.org/pypi/charm4py/
 
+.. Remove this note at the 2.0.0 release.
+
+**Charm4py 2.0 is in beta.** Install it with ``pip install charm4py==2.0.0b1``
+(``pip install charm4py`` still gives 1.1). Its documentation is at
+https://charm4py.readthedocs.io/en/latest/.
+
 
 Charm4py (Charm++ for Python *-formerly CharmPy-*) is a distributed computing and
 parallel programming framework for Python, for the productive development of fast,
