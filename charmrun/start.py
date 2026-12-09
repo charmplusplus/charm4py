@@ -37,44 +37,6 @@ def executable_is_python(args):
     return True
 
 
-def nodelist_islocal(filename, regexp):
-    if not os.path.exists(filename):
-        # it is an error if filename doesn't exist, but I'll let charmrun print
-        # the error. don't add ++local so that charmrun detects it
-        return False
-    with open(filename, 'r') as f:
-        for line in f:
-            m = regexp.search(line)
-            if m is not None and m.group(1) not in {'localhost', '127.0.0.1'}:
-                return False
-    return True
-
-
-def checkNodeListLocal(args):
-    import re
-    regexp = re.compile(r"^\s*host\s+(\S+)\s*$")
-
-    try:
-        i = args.index('++nodelist')
-    except ValueError:
-        i = -1
-    if i != -1:
-        return nodelist_islocal(args[i+1], regexp)
-
-    if 'NODELIST' in os.environ:
-        return nodelist_islocal(os.environ['NODELIST'], regexp)
-
-    nodelist_cur_dir = os.path.join(os.getcwd(), 'nodelist')
-    if os.path.exists(nodelist_cur_dir):
-        return nodelist_islocal(nodelist_cur_dir, regexp)
-
-    nodelist_home_dir = os.path.join(os.path.expanduser('~'), '.nodelist')
-    if os.path.exists(nodelist_home_dir):
-        return nodelist_islocal(nodelist_home_dir, regexp)
-
-    return True
-
-
 def reconverse_runtime_is_installed():
     package_root = os.path.dirname(os.path.dirname(__file__))
     library_dir = os.path.join(package_root, 'charm4py', '.libs')
