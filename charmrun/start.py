@@ -3,6 +3,17 @@ import os
 import os.path
 
 
+USAGE = """
+usage: python -m charmrun.start [+pN] [options] program.py [arguments]
+       python -m charmrun.start [+pN] [options] [python options] -m module [arguments]
+       python -m charmrun.start [+pN] ++interactive
+
+Starts N processes of a Charm4py program on this machine, one PE each
+(default N=1). Charm++ options (+x and ++x, such as ++server ++server-port
+1234) may come before or after the program; arguments after the program
+are passed to it. ++interactive starts the interactive shell.
+"""
+
 def executable_is_python(args):
     """
     Determines whether the first executable passed to args is a
@@ -71,6 +82,72 @@ def reconverse_runtime_is_installed():
                for filename in ('reconverse',
                                 'libcharm4py_reconverse.dylib',
                                 'libcharm4py_reconverse.so'))
+
+
+# options before the program that always take the next token as their value
+VALUE_OPTIONS = {'+p', '+pe', '++server-port', '++server-auth', '+balancer', '+restart',
+                 '+libcharm_interface'}
+
+
+def looks_like_program(arg):
+    """Whether ``arg``, given after Charm++ options, can start the program: a
+    Python option (``-m mod``, ``-u``...), a .py file, or an executable file."""
+    if arg.startswith('-') or arg.endswith('.py'):
+        return True
+    return os.path.isfile(arg) and os.access(arg, os.X_OK)
+
+
+def is_process_count_option(arg):
+    """Whether ``arg`` is one of the options reconverse_args takes out."""
+    return (arg in ('+p', '+pe', '++local') or
+            (arg.startswith('+pe') and arg[3:].isdigit()) or
+            (arg.startswith('+p') and arg[2:].isdigit()))
+
+
+def program_first(args):
+    """Puts the program first, as Python and the runtime need it.
+
+    Charm++ options (``+x``, ``++x`` and their values) given before the program
+    are moved after the program's arguments, where the runtime reads them from
+    argv: ``+p2 ++server x.py a`` becomes ``x.py a +p2 ++server``. After only
+    +pN and ++local, the next token is the program. After other options, a
+    token is an option's value if it follows one of VALUE_OPTIONS or does not
+    look like a program (looks_like_program); if none looks like a program,
+    the first one is taken as the program, so that Python reports it.
+    ``++interactive`` before the program stands for ``-m charm4py.interactive``.
+    The program's own arguments are not changed.
+
+    Returns the new argument list, or None if no program was given."""
+    if not args:
+        return None
+    if not args[0].startswith('+'):
+        return list(args)
+    first_value = None
+    only_process_count = True   # only +pN and ++local so far
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg.startswith('+'):
+            only_process_count = only_process_count and is_process_count_option(arg)
+            if arg in VALUE_OPTIONS:
+                index += 1
+        elif only_process_count or looks_like_program(arg):
+            break
+        elif first_value is None:
+            first_value = index
+        index += 1
+    index = min(index, len(args))
+    options = args[:index]
+    if '++interactive' in options:
+        if index < len(args):
+            raise ValueError('++interactive starts the interactive shell, and takes no '
+                             'program (' + args[index] + ')')
+        return ['-m', 'charm4py.interactive'] + [arg for arg in args if arg != '++interactive']
+    if index == len(args):
+        if first_value is None:
+            return None
+        index = first_value
+    return args[index:] + args[:index]
 
 
 def reconverse_args(args):
@@ -232,8 +309,14 @@ def start(args=None):
     else:
         args = list(args)
 
-    if '++interactive' in args and 'charm4py.interactive' not in args:
-        args += ['-m', 'charm4py.interactive']
+    try:
+        args = program_first(args)
+    except ValueError as error:
+        print('charmrun:', error, file=sys.stderr)
+        return 2
+    if args is None or args[0] in ('-h', '--help'):
+        print(USAGE.strip('\n'), file=sys.stdout if args else sys.stderr)
+        return 0 if args else 2
 
     if reconverse_runtime_is_installed():
         try:

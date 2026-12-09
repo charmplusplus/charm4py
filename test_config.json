@@ -6,6 +6,9 @@
         "requires_py_version": 3
     },
     {
+        "path": "tests/launcher/program_first.py"
+    },
+    {
         "force_min_processes": 4,
         "path": "tests/entry_methods/array_element_proxy.py"
     },
