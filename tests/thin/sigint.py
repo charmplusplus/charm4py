@@ -14,6 +14,8 @@ checks how each ended, and that no process of the child job is left:
  - busy (entry methods spinning), through charmrun.start: exit 130
  - idle, a single process run directly: killed by SIGINT
  - a SIGINT handler of the program's own that calls charm.exit(0): exit 0
+ - a SIGINT handler that ignores Ctrl-C: still running after the first SIGINT;
+   charmrun.start sends SIGTERM on the second (exit 143)
 """
 import os
 import select
@@ -112,9 +114,11 @@ def main(args):
     check('busy job through charmrun.start', 128 + signal.SIGINT, 'busy')
     check('idle single process', -signal.SIGINT, 'idle', launcher=False)
     check('job with a SIGINT handler that exits', 0, 'handler')
+    check('job with a SIGINT handler that ignores it', 128 + signal.SIGTERM, 'stubborn',
+          signals=2)
     charm.exit()
 
 
-if CHILD == 'handler':
+if CHILD in ('handler', 'stubborn'):
     signal.signal(signal.SIGINT, on_sigint)
 charm.start(child_main if CHILD else main)
