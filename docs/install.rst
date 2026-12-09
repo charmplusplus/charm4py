@@ -178,8 +178,8 @@ Some tests need packages that Charm4py does not install, and are skipped,
 with a line saying so, when they are missing:
 
 * ``examples/ray/parameter_server.py`` (two tests): ``torch``,
-  ``torchvision`` and ``filelock``. On macOS it also needs
-  ``OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`` in the environment;
+  ``torchvision`` and ``filelock``. On macOS the CI sets
+  ``OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`` for this test; it may be needed;
 * ``examples/ray/mandelbrot/mandelbrot.py``: ``matplotlib``;
 * the Numba examples (``fib-numba``, ``nqueen-numba``, ``wave2d``):
   ``numba``;

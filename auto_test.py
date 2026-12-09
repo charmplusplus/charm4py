@@ -85,6 +85,19 @@ with open('test_config.json', 'r') as infile:
 # from the current directory first. In the source tree that is the source
 # package, which has no extension module unless charm4py is installed with
 # pip install -e: check before the first test fails on it.
+# the launcher runs with the interpreter running auto_test.py, which can differ
+# from the python3 on PATH that runs the tests
+if reconverse:
+    check = subprocess.run([sys.executable, '-c', 'import charmrun.start'],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           universal_newlines=True)
+    if check.returncode != 0:
+        print(check.stdout.rstrip())
+        print('\nERROR: ' + sys.executable + ' (running auto_test.py, and so the launcher\n'
+              'python -m charmrun.start) cannot import charmrun. Run auto_test.py with the\n'
+              'python of the environment where charm4py is installed.')
+        exit(1)
+
 for version, python in sorted(python_implementations):
     check = subprocess.run([python, '-c', 'from charm4py import _ckdyn'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
