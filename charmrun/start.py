@@ -150,6 +150,26 @@ def program_first(args):
     return args[index:] + args[:index]
 
 
+def runtime_not_found_message():
+    """What start() prints when reconverse_runtime_is_installed() is false."""
+    package_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    library_dir = os.path.join(package_root, 'charm4py', '.libs')
+    message = ('charmrun: no Charm4py runtime next to this launcher (%s): %s has no '
+               'Reconverse library.\n' % (os.path.abspath(__file__), library_dir))
+    if not os.path.isfile(os.path.join(package_root, 'pyproject.toml')):
+        return message + 'This Charm4py installation is incomplete; reinstall Charm4py.'
+    if os.path.realpath(os.getcwd()) == os.path.realpath(package_root):
+        return message + (
+            'The current directory is an unbuilt Charm4py source tree, and Python imports '
+            'charmrun and charm4py from it rather than from an installed Charm4py. Run from '
+            'another directory to use the installed Charm4py, or build this tree in place '
+            'with "pip install -e ." (see docs/install.rst).')
+    return message + (
+        package_root + ' is an unbuilt Charm4py source tree. To use an installed Charm4py, '
+        'make sure that Python does not import this tree (it may be in PYTHONPATH), or build '
+        'this tree in place with "pip install -e ." (see docs/install.rst).')
+
+
 def reconverse_args(args):
     """Translate Charm++'s +p option to lcrun processes and +pe PEs."""
     translated = []
@@ -302,8 +322,6 @@ def _launch_reconverse(num_pes, args, grace, pmi_dir):
 
 
 def start(args=None):
-    import subprocess
-
     if args is None or len(args) == 0:
         args = sys.argv[1:]
     else:
@@ -318,31 +336,17 @@ def start(args=None):
         print(USAGE.strip('\n'), file=sys.stdout if args else sys.stderr)
         return 0 if args else 2
 
-    if reconverse_runtime_is_installed():
-        try:
-            num_pes, args = reconverse_args(args)
-        except (ValueError, TypeError) as error:
-            print('Invalid Reconverse process count:', error)
-            return 1
-
-        return launch_reconverse(num_pes, args)
-
-    if '++local' not in args and '++mpiexec' not in args and checkNodeListLocal(args):
-        args.append('++local')
-
-    cmd = [os.path.join(os.path.dirname(__file__), 'charmrun')]
-    if executable_is_python(args):
-        # Note: sys.executable is the absolute path to the Python interpreter
-        # We only want to invoke the interpreter if the execution target is a
-        # Python file
-        cmd.append(sys.executable)  # for example: /usr/bin/python3
-    cmd.extend(args)
-    try:
-        return subprocess.call(cmd)
-    except FileNotFoundError:
-        print('charmrun executable not found. You are running \"' + __file__ + '\"')
-        print('Make sure this is a built or installed version of charmrun')
+    if not reconverse_runtime_is_installed():
+        print(runtime_not_found_message(), file=sys.stderr)
         return 1
+
+    try:
+        num_pes, args = reconverse_args(args)
+    except (ValueError, TypeError) as error:
+        print('Invalid Reconverse process count:', error)
+        return 1
+
+    return launch_reconverse(num_pes, args)
 
 
 if __name__ == '__main__':
