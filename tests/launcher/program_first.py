@@ -38,18 +38,26 @@ CASES = [
     (['+p2', EXE, PYTHON, PY], [EXE, PYTHON, PY, '+p2']),
     (['+p2', '-m', 'mod', '-x'], ['-m', 'mod', '-x', '+p2']),
     (['+p2', '-h'], ['-h', '+p2']),
-    # after only +pN and ++local, the next token is the program, whatever it is
+    # after only known options, the next token is the program, whatever it is
     (['+p2', 'myscript', '--flag'], ['myscript', '--flag', '+p2']),
     (['+p', '2', 'myscript', 'data.py'], ['myscript', 'data.py', '+p', '2']),
     (['++local', '+pe', '2', 'app.pyz', '-v'], ['app.pyz', '-v', '++local', '+pe', '2']),
     (['+pe2', '+p2', HERE, '-v'], [HERE, '-v', '+pe2', '+p2']),
-    # after other options, the first token that looks like a program (the
+    (['+p2', '++server', 'noext', '--flag'], ['noext', '--flag', '+p2', '++server']),
+    (['+balancer', 'GreedyLB', 'myscript', '-x'], ['myscript', '-x', '+balancer', 'GreedyLB']),
+    (['+p2', '+LBDebug', '1', 'noext', '-v'], ['noext', '-v', '+p2', '+LBDebug', '1']),
+    (['+p2', '+LBDebug', 'noext', '-v'], ['noext', '-v', '+p2', '+LBDebug']),
+    (['+LBDebug', PY], [PY, '+LBDebug']),
+    (['+p2', '+LBPeriod', '0.5', 'noext'], ['noext', '+p2', '+LBPeriod', '0.5']),
+    (['+pemap', '0-3', '+traceroot', 'tr', '+logsize', '100', 'noext', 'a'],
+     ['noext', 'a', '+pemap', '0-3', '+traceroot', 'tr', '+logsize', '100']),
+    # after an unknown option, the first token that looks like a program (the
     # tokens before it are option values)
-    (['++server', 'value', PY], [PY, '++server', 'value']),
-    (['+balancer', 'GreedyLB', 'myscript'], ['myscript', '+balancer', 'GreedyLB']),
+    (['+p2', '+unknown', 'value', PY, 'a'], [PY, 'a', '+p2', '+unknown', 'value']),
+    (['+unknown', 'value', EXE, PYTHON, PY], [EXE, PYTHON, PY, '+unknown', 'value']),
     # none looks like a program: the first token is the program (Python reports it)
     (['+p2', 'no_such_program', '+x'], ['no_such_program', '+x', '+p2']),
-    (['++server', 'no_such_program', '+x'], ['no_such_program', '+x', '++server']),
+    (['+unknown', 'value', 'noext'], ['value', 'noext', '+unknown']),
     # the interactive shell
     (['+p2', '++interactive'], INTERACTIVE + ['+p2']),
     (['++interactive', '+p2', '+balancer', 'GreedyLB'], INTERACTIVE + ['+p2', '+balancer', 'GreedyLB']),

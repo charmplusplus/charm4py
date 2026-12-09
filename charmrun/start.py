@@ -48,7 +48,12 @@ def reconverse_runtime_is_installed():
 
 # options before the program that always take the next token as their value
 VALUE_OPTIONS = {'+p', '+pe', '++server-port', '++server-auth', '+balancer', '+restart',
-                 '+libcharm_interface'}
+                 '+libcharm_interface', '+LBPeriod', '+pemap', '+traceroot', '+logsize'}
+# options that take the next token as their value when it is an integer
+# (+LBDebug and +LBDebug 2 both work)
+INT_VALUE_OPTIONS = {'+LBDebug'}
+# options before the program that take no value
+FLAG_OPTIONS = {'++local', '++server', '++quiet', '++interactive'}
 
 
 def looks_like_program(arg):
@@ -59,9 +64,10 @@ def looks_like_program(arg):
     return os.path.isfile(arg) and os.access(arg, os.X_OK)
 
 
-def is_process_count_option(arg):
-    """Whether ``arg`` is one of the options reconverse_args takes out."""
-    return (arg in ('+p', '+pe', '++local') or
+def is_known_option(arg):
+    """Whether program_first knows if ``arg`` takes a value: +pN, +peN and the
+    options of VALUE_OPTIONS, INT_VALUE_OPTIONS and FLAG_OPTIONS."""
+    return (arg in VALUE_OPTIONS or arg in INT_VALUE_OPTIONS or arg in FLAG_OPTIONS or
             (arg.startswith('+pe') and arg[3:].isdigit()) or
             (arg.startswith('+p') and arg[2:].isdigit()))
 
@@ -71,13 +77,22 @@ def program_first(args):
 
     Charm++ options (``+x``, ``++x`` and their values) given before the program
     are moved after the program's arguments, where the runtime reads them from
-    argv: ``+p2 ++server x.py a`` becomes ``x.py a +p2 ++server``. After only
-    +pN and ++local, the next token is the program. After other options, a
-    token is an option's value if it follows one of VALUE_OPTIONS or does not
-    look like a program (looks_like_program); if none looks like a program,
-    the first one is taken as the program, so that Python reports it.
+    argv: ``+p2 ++server x.py a`` becomes ``x.py a +p2 ++server``. Values are
+    those of VALUE_OPTIONS, and an integer after one of INT_VALUE_OPTIONS.
+    After only known options (is_known_option), the next token is the
+    program. After an unknown option, a token is taken as its value unless it
+    looks like a program (looks_like_program); if none does, the first one is
+    taken as the program, so that Python reports it.
     ``++interactive`` before the program stands for ``-m charm4py.interactive``.
     The program's own arguments are not changed.
+
+    Limits: an option given before the program ends up after the program's
+    arguments, so of a duplicate (``+p2 x.py +p5``) the one before the program
+    wins, where the last one used to. After an unknown option, a program
+    that is not a .py file or an executable file (an extension-less script, a
+    wrapper command named without its path, such as ``perf``) is taken as
+    that option's value: put the program first, or give only known options
+    before it.
 
     Returns the new argument list, or None if no program was given."""
     if not args:
@@ -85,15 +100,16 @@ def program_first(args):
     if not args[0].startswith('+'):
         return list(args)
     first_value = None
-    only_process_count = True   # only +pN and ++local so far
+    only_known = True   # only known options so far
     index = 0
     while index < len(args):
         arg = args[index]
         if arg.startswith('+'):
-            only_process_count = only_process_count and is_process_count_option(arg)
-            if arg in VALUE_OPTIONS:
+            only_known = only_known and is_known_option(arg)
+            if arg in VALUE_OPTIONS or (arg in INT_VALUE_OPTIONS and index + 1 < len(args)
+                                        and args[index + 1].lstrip('-').isdigit()):
                 index += 1
-        elif only_process_count or looks_like_program(arg):
+        elif only_known or looks_like_program(arg):
             break
         elif first_value is None:
             first_value = index
