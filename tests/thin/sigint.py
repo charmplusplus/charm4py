@@ -49,12 +49,71 @@ def child_main(args):
     print('SIGINT CHILD READY', flush=True)
 
 
-def default_sigint():
-    # the child must not inherit SIGINT ignored (a job started with & by a shell)
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
+# Children are started without preexec_fn, so that Popen runs no Python code between
+# fork and exec (this process has the runtime's threads), in a session of their own.
+# Nothing here waits or reads without a deadline. +skip_cpu_topology: the topology
+# step looks up the host name, which takes 35 s per job on the macOS CI runners.
+CHILD_ARGS = ['+skip_cpu_topology']
+READY_WAIT = 90           # seconds for a child job to start
+DEADLINE = time.time() + 240   # for the whole test (test_config.json: timeout 300)
 
 
-def run_child(kind, launcher=True, signals=1):
+def processes():
+    """ (pid, ppid, pgid) of every process """
+    out = subprocess.run(['ps', '-axo', 'pid=,ppid=,pgid='], stdout=subprocess.PIPE,
+                         text=True, timeout=30).stdout
+    return [tuple(int(x) for x in line.split()) for line in out.splitlines() if line.strip()]
+
+
+def groups_of(root):
+    """ process groups of root and its descendants (the launcher's job has its own) """
+    procs = processes()
+    tree, groups = {root}, {root}
+    added = True
+    while added:
+        added = False
+        for pid, ppid, pgid in procs:
+            if ppid in tree and pid not in tree:
+                tree.add(pid)
+                groups.add(pgid)
+                added = True
+    return groups
+
+
+def alive_in(groups):
+    return [pid for pid, _, pgid in processes() if pgid in groups]
+
+
+def kill_groups(groups):
+    for g in groups:
+        try:
+            os.killpg(g, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def read_until(p, out, until, marker=None):
+    """ appends what the child prints to out (a bytearray) until the time `until`,
+        the marker is seen, or the pipe closes; never blocks past `until` """
+    fd = p.stdout.fileno()
+    while time.time() < until and (marker is None or marker not in out):
+        if not select.select([fd], [], [], max(0, min(0.5, until - time.time())))[0]:
+            continue
+        data = os.read(fd, 65536)
+        if not data:
+            return False
+        out += data
+    return True
+
+
+def fail(what, text, out, groups):
+    kill_groups(groups)   # leave nothing spinning on a failed run
+    charm.abort('FAIL sigint: %s: %s; its output:\n%s'
+                % (what, text, out.decode(errors='replace')[-3000:]))
+
+
+def check(what, expected, kind, launcher=True, signals=1):
+    print('sigint: starting check: ' + what, flush=True)
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(('LCT_', 'LCI_', 'PMI_', 'PMIX_', 'SLURM_'))}
     me = os.path.abspath(__file__)
@@ -62,56 +121,35 @@ def run_child(kind, launcher=True, signals=1):
         cmd = [sys.executable, '-m', 'charmrun.start', '+p2', me, '--child', kind]
     else:
         cmd = [sys.executable, me, '--child', kind]
-    p = subprocess.Popen(cmd, env=env, preexec_fn=default_sigint, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT)
-    out = b''
-    deadline = time.time() + 60
-    while b'SIGINT CHILD READY' not in out and time.time() < deadline and p.poll() is None:
-        if select.select([p.stdout], [], [], 0.5)[0]:
-            out += os.read(p.stdout.fileno(), 65536)
-    procs = [p.pid]
-    if launcher:
-        procs += [int(pid) for pid in subprocess.run(['pgrep', '-P', str(p.pid)],
-                  stdout=subprocess.PIPE, text=True).stdout.split()]
-    time.sleep(0.5)   # busy: let the entry methods run
+    cmd += CHILD_ARGS
+    t0 = time.time()
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    groups = {p.pid}
+    out = bytearray()
+    read_until(p, out, min(DEADLINE, t0 + READY_WAIT), b'SIGINT CHILD READY')
+    groups |= groups_of(p.pid)
+    if b'SIGINT CHILD READY' not in out:
+        fail(what, 'not ready after %.0f s (exit code %s)' % (time.time() - t0, p.poll()),
+             out, groups)
+    read_until(p, out, time.time() + 0.5)   # busy: let the entry methods run
     rc = None
     for n in range(signals):
         p.send_signal(signal.SIGINT)
-        try:
-            rc = p.wait(3 if n + 1 < signals else 10)
+        until = min(DEADLINE, time.time() + (3 if n + 1 < signals else 10))
+        while rc is None and time.time() < until:
+            read_until(p, out, min(until, time.time() + 0.2))
+            rc = p.poll()
+        if rc is not None:
             break
-        except subprocess.TimeoutExpired:
-            pass
-    if rc is None:
-        for pid in procs:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        p.wait()
-    out += p.stdout.read()
+    read_until(p, out, time.time() + 2)   # the rest of its output
     time.sleep(0.5)
-    left = []
-    for pid in procs:
-        try:
-            os.kill(pid, 0)
-            left.append(pid)
-        except OSError:
-            pass
-    return rc, n + 1, left, out.decode(errors='replace')
-
-
-def check(what, expected, kind, **kw):
-    rc, n, left, out = run_child(kind, **kw)
-    if rc != expected or left or (kind == 'busy' and 'KeyboardInterrupt' not in out):
-        for pid in left:   # leave nothing spinning on a failed run
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        charm.abort('FAIL sigint: %s ended with %s after %d SIGINT (expected %s), processes '
-                    'left: %s; its output:\n%s' % (what, rc, n, expected, left, out[-3000:]))
-    print('PASS sigint: %s: %s after %d SIGINT' % (what, rc, n))
+    left = alive_in(groups)
+    if rc != expected or left or (kind == 'busy' and b'KeyboardInterrupt' not in out):
+        fail(what, 'ended with %s after %d SIGINT (expected %s), processes left: %s'
+             % (rc, n + 1, expected, left), out, groups)
+    print('PASS sigint: %s: %s after %d SIGINT (%.1f s)' % (what, rc, n + 1, time.time() - t0),
+          flush=True)
 
 
 def main(args):
@@ -124,6 +162,9 @@ def main(args):
     charm.exit()
 
 
+if CHILD and signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+    # inherited ignored (a job started with & by a shell): this test needs Ctrl-C
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 if CHILD in ('handler', 'stubborn'):
     signal.signal(signal.SIGINT, on_sigint)
 charm.start(child_main if CHILD else main)
