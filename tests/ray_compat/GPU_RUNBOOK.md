@@ -104,6 +104,31 @@ main `988a8b4`, `+p4`):
 | `vllm_cycles.py 100 2` | PASS; startup 15.6-16.8 s after a 26.8 s first cycle, PE memory flat, GPUs and `/dev/shm` empty after |
 | `vllm_serve_dp.sh charm4py` | PASS |
 
+Results on TACC Horizon, one node with 4 GB200 GPUs (2026-12-21; charm4py 2,
+Charm++ recharm `56a99e1c0`, vLLM `0.35.0` wheel, torch 2.14.0 / CUDA 13.0,
+Python 3.12, `+p4`; startup times are single runs with compiled kernels):
+
+| Check | Result |
+|---|---|
+| layer checks (contract at `+p1`/`+p4`/`+p8`, multinode, refcount, engine fork/spawn) | all pass |
+| GPU discovery (4 GPUs, restricted to `2,3`) | 4 / 2 GPUs, physical IDs |
+| `vllm_generate.py` TP=1, TP=2, TP=4, PP=2 | text identical to `mp`, and to Ray at TP=2 |
+| `LLM()` startup, TP=1 / TP=2 / TP=4 / PP=2 | 16.7 / 18.3 / 22.0 / 17.9 s (Ray TP=2: 19.4 s) |
+| `vllm_cycles.py 8 2` | PASS; startup 15.9-17.7 s, PE memory flat, nothing left |
+| `vllm_serve_dp.sh charm4py`, DP=2 | PASS |
+| `vllm_in_actors.py`, TP=1 and TP=2 | PASS |
+| `test_ray_v2_executor.py` | 23/23 |
+| `test_ray_v2_executor_e2e.py` | 0/3: needs actors with `async def` methods |
+
+On GB200, vLLM's attention kernels come from FlashInfer, which compiles them
+on first use. Put `ninja` (installed in the venv) and `nvcc` on `PATH` and set
+`CUDA_HOME`; otherwise vLLM fails while it warms up, with any executor. The
+first runs took 3 to 4 minutes longer. `FLASHINFER_WORKSPACE_BASE` names the
+directory that holds the compiled kernels (default: the home directory).
+
+After runs on real Ray, `/dev/shm` still holds vLLM's message queues (`psm_*`,
+up to 240 MB each); after runs on charm4py.ray it is empty.
+
 ## 4. Multi-node
 
 `charmrun.start` launches through `lcrun`, which is single-node. Across nodes,
@@ -121,8 +146,8 @@ srun --unbuffered --kill-on-bad-exit=1 -N 3 --ntasks-per-node=2 \
 - Cray PMI2 allows 24 key-value entries per job by default. LCI before
   `06748025` (allgather bootstrap) publishes too many and every process aborts
   with `_pmi2_add_kvs: The KVS data segment of 24 entries is not large enough`.
-  Reconverse main pins LCI `ca88ce2c`, which predates it; raise the limit as
-  above, or build with an LCI at `dfb924cf` or later.
+  The LCI that `charm_version.txt` leads to now is newer (`60e82984`), so the
+  limit should no longer matter; this was not tried on a Cray since.
 - `--unbuffered` matters: buffered output loses the fatal line and a failure
   looks like a hang.
 - Do not unset `SLURM_NTASKS` here (single-node lcrun jobs inside an allocation
@@ -156,6 +181,17 @@ torch.distributed, 20 iterations):
 
 vLLM TP=2 across nodes on charm4py.ray: startup 34.3 s with sockets, 15.6 s
 with the plugin (one run each); PP=2 14.8 s.
+
+Results on TACC Horizon, 3 nodes with 4 GB200 GPUs each, 2 PEs per node
+(2026-12-21; versions as in section 3). LCI uses the InfiniBand verbs backend
+and needs no settings; start with `srun --mpi=pmi2 --cpu-bind=none`:
+
+| Check | Result |
+|---|---|
+| `multinode.py`, `refcount_stress.py` | 10/10, PASS |
+| `vllm_generate.py` with one GPU per node: TP=2 / PP=2 across nodes | text identical to single-node `mp`; startup 28.5 / 18.6 s |
+| `vllm_generate.py` TP=4 PP=2, 8 GPUs | text identical; startup 40.5 s |
+| `vllm_cycles.py 5 2`, TP=2 across nodes | PASS |
 
 ### Omni-Path (Stampede3)
 

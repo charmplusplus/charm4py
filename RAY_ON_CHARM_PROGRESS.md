@@ -1,9 +1,11 @@
 # Ray on Charm4py: progress and next steps
 
-Status as of 2026-10-13, branch `ray-dev`. Steps 1-4 of "Next steps" are done
-on Delta (NCSA; one node with 4 A40s, and three nodes with one A40 each); step 5
-(research measurements) is next. Work is being split across machines because
-Delta's GPU queue is slow for us (see "Handing work to another machine").
+Status as of 2026-12-21, branch `ray-dev`: moved to charm4py 2 and the head of
+Charm++ `recharm`, and checked with vLLM v0.35.0 on TACC Horizon (GB200), on one
+node and on three. Everything below that carries an earlier date was measured
+with charm4py 1.x. Open: async actor methods (vLLM's end-to-end Ray tests use
+them), surviving the loss of a node, and measuring the comparison with Ray
+again on this version.
 
 Read this first in a new session; details are in `tests/ray_compat/README.md`
 (how it works, test results) and `tests/ray_compat/GPU_RUNBOOK.md` (build and

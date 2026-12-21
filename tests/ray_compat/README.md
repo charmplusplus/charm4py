@@ -39,6 +39,7 @@ The suite assumes one node with 4 CPUs and 2 GPUs, which it requests from
 |---|---|
 | Ray 2.56.1 | 61/61 |
 | charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8`, Apple M-series | 61/61 |
+| the same, `+p4`, Horizon (GB200, aarch64 Linux) | 61/61 |
 | charm4py.ray `--in-process`, `+p4` | fails the isolation tests, and driver threads and actor crashes take a PE down (by design) |
 
 ## How it works
