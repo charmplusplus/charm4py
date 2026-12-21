@@ -28,7 +28,7 @@ from .threads import Future, LocalFuture, LocalMultiFuture
 from . import reduction
 from . import wait
 from ._ckdyn import MessageBuffer
-from . import ray
+import charm4py.ray.api as ray
 
 
 def register(C):
@@ -311,6 +311,7 @@ class Charm(object):
         if obj_id in self.future_get_buffer:
             local_f, fut = self.future_get_buffer.pop(obj_id)
             local_f.send(fut)
+        ray._object_local(obj_id)
 
     def check_send_buffer(self, obj_id):
         completed = self.send_buffer.check(obj_id)
@@ -886,6 +887,14 @@ class Charm(object):
             entry_method.coro(PoolScheduler.startSingleTask)
         self.register(PoolScheduler, (ARRAY,))
         self.register(Worker, (GROUP,))
+
+        from .ray._hosts import _RayWorker, _ActorHost, _JobRegistry, _Gateway
+        from .ray._control import _Control
+        self.register(_RayWorker, (GROUP,))
+        self.register(_ActorHost, (ARRAY,))
+        self.register(_JobRegistry, (ARRAY,))
+        self.register(_Control, (GROUP,))
+        self.register(_Gateway, (ARRAY,))
 
         if self.options.profiling:
             self.internalChareTypes.update({CharmRemote, PoolScheduler, Worker})

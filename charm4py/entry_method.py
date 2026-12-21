@@ -100,6 +100,7 @@ class EntryMethod(object):
             # the pooled greenlet is reused: do not keep obj alive
             gr.obj = None
             gr.notify = None
+            gr._ray_ctx = None  # charm4py.ray's task context: the greenlet is reused
 
     def _run_coro_prof(self, obj, header, args, ret_fut):
         gr = getcurrent()
@@ -111,6 +112,7 @@ class EntryMethod(object):
         finally:
             gr.obj = None
             gr.notify = None
+            gr._ray_ctx = None  # charm4py.ray's task context: the greenlet is reused
 
     def _run_th(self, obj, header, args, ret_fut=False):
         """ run entry method of the given object on a worker greenlet (_ckdyn.spawn).
