@@ -79,8 +79,8 @@ Main files: `charm4py/ray/api.py`, `_hosts.py` (PE-side chares), `_control.py`,
 
 | Command (under `python -m charmrun.start +pN -m charm4py.ray.launch ...`) | Expect |
 |---|---|
-| `tests/ray_compat/contract.py` (also with plain `python`, real Ray) | 58/58 |
-| `CHARM4PY_RAY_FAKE_NODES=3` ... `+p6` `tests/ray_compat/multinode.py` | 8/8 (Ray: `ray_oracle_cluster()`) |
+| `tests/ray_compat/contract.py` (also with plain `python`, real Ray) | 59/59 |
+| `CHARM4PY_RAY_FAKE_NODES=3` ... `+p6` `tests/ray_compat/multinode.py` | 10/10 (Ray: `ray_oracle_cluster()`) |
 | `+p8` `tests/ray_compat/refcount_stress.py` | PASS, store ends empty |
 | `tests/ray_compat/engine_process.py fork` / `spawn` | PASS |
 | `tests/ray_compat/vllm_generate.py TP PP [mp]` | same text as `mp` and Ray |
@@ -93,25 +93,36 @@ The Charm4py regression set (examples and `tests/`: futures, pool, channels,
 
 ## Handing work to another machine
 
-### What the code depends on, and what is not pushed yet
+### What the code depends on
 
-- charm4py: branch `ray-dev`; pull before starting (commits made on Delta are
-  pushed by hand, so check that this file's latest changes are there).
-- Charm++: branch `charm4py-reconverse-fixes` of charmplusplus/charm at
-  `bc6d7a283` or later. That commit moves the Reconverse submodule to main
-  `988a8b4` and builds the charm4py target without `-ftls-model=initial-exec`;
-  without it, on Linux, Python cannot load `libcharm.so` ("cannot allocate
-  memory in static TLS block"). Run `git submodule update --init` after
-  checking it out. A build directory configured before that commit must be
-  rebuilt from clean; `readelf -d libcharm.so` must show no `STATIC_TLS`
-  (runbook, section 1). macOS is not affected.
-- vLLM `7fe8fc8`: install the per-commit wheel (runbook, section 1), Ray
-  `2.56.1`, Python 3.12. The runbook lists the GCC 14 flags charm4py needs.
+- charm4py: branch `ray-dev`, which since 2026-12-21 is based on charm4py 2
+  (the CkDyn binding on `main`). Merge `main` into it; do not rebase.
+- Charm++: the commit in `charm_version.txt`, which `pip install .` clones and
+  builds. On `ray-dev` it is the head of `recharm` when it was last moved, and
+  can be ahead of the pin on `main`. The old branch `charm4py-reconverse-fixes`
+  is no longer needed.
+- vLLM `v0.35.0` from PyPI, Ray `2.56.1`, Python 3.12.
+
+### What changed with charm4py 2
+
+- The Cython files and `setup.py` are gone. The object store is C++
+  (`src/objstore_py.cpp`); it holds what `ray-dev` had added to the Cython one:
+  an object's home is the PE that created it (`obj_id >> 32`), the first value
+  wins, the home remembers every copy, and `free_object` deletes them.
+- Messages are pickled once, by the binding, with no fallback to dill. The hook
+  that undid the reference counts of a discarded pickle
+  (`_on_pickle_discarded`) is therefore removed. If a send fails after its
+  arguments were pickled, the references in it are never released.
+- Coroutines run on pooled greenlets. State left on a greenlet is seen by the
+  next task, so `entry_method.py` clears `_ray_ctx` when a coroutine ends.
+- Each process has exactly one PE.
+- All performance numbers in this file dated October or earlier were measured
+  with charm4py 1.x. Measure again before comparing or citing them.
 
 ### Set up on a new Linux machine
 
 Follow `tests/ray_compat/GPU_RUNBOOK.md` sections 0-2, then run the layer
-checks (contract 58/58 at `+p4`; multinode with fake nodes 8/8). On a GPU node
+checks (contract 59/59 at `+p4`; multinode with fake nodes 10/10). On a GPU node
 continue with section 3; expected numbers are in its results table. Keep the
 venv on a local disk: torch and vLLM import tens of thousands of files in every
 process (on Delta's Lustre this took minutes per process).
@@ -370,8 +381,7 @@ Also on Stampede3:
 In this order (`tests/ray_compat/GPU_RUNBOOK.md` has the commands). Steps
 1-4 are done (2026-10-13); comparisons with real Ray were left for step 5.
 
-1. Build Charm++ (branch `charm4py-reconverse-fixes`, a `reconverse-linux-*`
-   charm4py build, no tracing) and charm4py; run the contract suite, the
+1. Build charm4py and Charm++ (runbook, section 1); run the contract suite, the
    multi-node test with fake nodes and the refcount stress test on CPU.
 2. Check GPU discovery: with no `--num-gpus`, `ray.cluster_resources()['GPU']`
    must equal the node's GPU count, and device IDs must follow
@@ -419,8 +429,9 @@ Gaps that may matter there (none is on vLLM's default path):
 - Tracing builds of Charm++ write Projections files (`.sts`, `.sum`,
   `.log.gz`, `.projrc`) next to the script or `charm4py/ray/launch.py`; use a
   build without tracing for runs, and delete them before committing.
-- After changing a `.pyx` file, reinstall charm4py
-  (`pip install --no-build-isolation -e .` with `CHARM4PY_CHARM_DIR`,
-  `CHARM4PY_BUILD_TRIPLET`, `CHARM4PY_CHARM_BUILD_DIR` set).
+- After changing `src/*.cpp` or Charm++, reinstall charm4py (`pip install .`,
+  with `CHARM4PY_CHARM_BUILD_DIR` set to use an existing Charm++ build). On a
+  Mac, set `OFI_ROOT=/opt/homebrew` while Charm++ is configured; otherwise LCI
+  can link the libfabric stub of the Xcode SDK, and `import charm4py` fails.
 - `charmrun.start` starts the job in its own process group and forwards SIGINT
   and SIGTERM to it; send signals to `charmrun.start`, not to individual PEs.

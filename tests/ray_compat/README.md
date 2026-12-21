@@ -15,9 +15,8 @@ Oracle (real Ray, in its own virtual environment):
     ~/venvs/ray_oracle/bin/pip install "ray==2.56.*" numpy
     ~/venvs/ray_oracle/bin/python tests/ray_compat/contract.py
 
-Charm4py (here on Reconverse; `LCRUN` points at LCI's launcher):
+Charm4py:
 
-    export LCRUN=/path/to/lci/lcrun
     python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/contract.py
 
 `charm4py.ray.launch` installs `charm4py.ray` as the `ray` package and runs the
@@ -34,12 +33,12 @@ last line of output is a JSON summary.
 The suite assumes one node with 4 CPUs and 2 GPUs, which it requests from
 `ray.init(num_cpus=4, num_gpus=2)` (GPUs are logical; no GPU is needed).
 
-## Status (2026-10-09, Apple M-series, Reconverse `reconverse-darwin-arm8`)
+## Status (2026-12-21, charm4py 2 on Charm++ recharm 56a99e1c0)
 
 | Backend | Result |
 |---|---|
-| Ray 2.56.1 | 58/58 |
-| charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8` | 58/58 |
+| Ray 2.56.1 | 59/59 |
+| charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8`, Apple M-series | 59/59 |
 | charm4py.ray `--in-process`, `+p4` | fails the isolation tests, and driver threads and actor crashes take a PE down (by design) |
 
 ## How it works
@@ -106,7 +105,7 @@ placement group strategies and reservation under contention; with
 runs unchanged on Ray (on 3 raylets on one machine):
 
     CHARM4PY_RAY_FAKE_NODES=3 python -m charmrun.start +p6 -m charm4py.ray.launch \
-        tests/ray_compat/multinode.py                                  # 8/8
+        tests/ray_compat/multinode.py                                  # 10/10
     cd tests/ray_compat && python -c 'import multinode as m; m.ray_oracle_cluster()'
 
 ## vLLM

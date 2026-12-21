@@ -5,46 +5,33 @@ what is left for GPUs. Run the steps in order; each one isolates a layer.
 
 ## 0. Versions
 
-- vLLM `7fe8fc8` (the audited snapshot), Ray `2.56.1` for the oracle.
-- Charm++ branch `charm4py-reconverse-fixes` (based on `reviewed-with-reconverse`;
-  Reconverse submodule at main `953eee9`), charm4py branch `ray-dev`.
-- Python 3.10-3.14; one venv for everything is fine on Linux (the Mac used two).
+- vLLM `v0.35.0` (the audited snapshot was `7fe8fc8`), Ray `2.56.1` for the
+  oracle.
+- charm4py branch `ray-dev`. `charm_version.txt` names the Charm++ commit it is
+  built with, the head of `recharm` when the pin was last moved.
+- Python 3.11-3.14; one venv for everything is fine on Linux (the Mac used two).
 
 ## 1. Build
 
 ```bash
-# Charm++ + Reconverse with the charm4py target. No tracing for performance runs
-# (a tracing build writes Projections logs next to the launcher).
-cd charm && ./build charm4py reconverse-linux-x86_64 --with-production --suffix=charm4py \
-    --disable-fortran -j     # reconverse-linux-arm8 on Grace (GH200/GB200)
-
-python -m venv ~/venvs/vllm_c4p && . ~/venvs/vllm_c4p/bin/activate
-# vLLM publishes per-commit wheels (wheels.vllm.ai/<commit>); building from source takes long
-pip install "vllm @ git+https://github.com/vllm-project/vllm@7fe8fc8"
-pip install "ray==2.56.1" greenlet dill cython pytest tblib            # ray: oracle only
-cd charm4py && CHARM4PY_CHARM_DIR=<charm> CHARM4PY_BUILD_TRIPLET=reconverse-linux-x86_64 \
-    CHARM4PY_CHARM_BUILD_DIR=<charm>/reconverse-linux-x86_64-charm4py \
-    pip install --no-build-isolation -e .
-export LCRUN=<charm>/reconverse-linux-x86_64-charm4py/_deps/lci-src/lcrun
+python3.12 -m venv ~/venvs/vllm_c4p && . ~/venvs/vllm_c4p/bin/activate
+pip install vllm==0.35.0                   # x86_64 and aarch64 wheels, with CUDA 13 torch
+pip install ray==2.56.1 pytest pytest-asyncio tblib psutil        # ray: oracle only
+cd charm4py && pip install .               # clones and builds Charm++ too, a few minutes
 ```
 
-Linux issues the Mac never showed (found on Delta, glibc 2.34, GCC 14):
+`pip install .` needs network access on the machine that builds, and libfabric
+or libibverbs with headers. To use a Charm++ tree or build of your own, set
+`CHARM4PY_CHARM_DIR` or `CHARM4PY_CHARM_BUILD_DIR` (`docs/install.rst`). Do not
+enable tracing for performance runs: a tracing build writes Projections logs
+next to the launcher.
 
-- `libcharm.so` used to be built with `-ftls-model=initial-exec`, which pulls
-  libreconverse's thread-locals (about 23 KB, mostly `conds` in
-  `conv-conds.cpp`) into the static TLS block. Python loads it with `dlopen`,
-  and glibc's default reserve is too small: `libreconverse.so: cannot allocate
-  memory in static TLS block`, during `pip install` (setup.py loads it) and at
-  run time. Charm++ now leaves that flag out for the charm4py target
-  (`cmake/detect-features-cxx.cmake`); with an older Charm++ build, export
-  `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=65536` instead. After changing
-  the flag, rebuild from clean (`make clean` in the build directory): targets
-  compiled through `charmc` read its options from `conv-mach-opt.sh`, which
-  make does not track, and stale objects keep the initial-exec relocations.
-  `readelf -d libcharm.so` must show no `STATIC_TLS` flag.
-- GCC 14 makes charmlib's pointer-type mismatches errors. Build with
-  `CC=gcc CXX=g++ CFLAGS="-Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration"`
-  (on Cray systems the `cc` wrapper also works with these flags).
+On a cluster, build with the system compiler (`CC=/usr/bin/gcc CXX=/usr/bin/g++`).
+A newer gcc from a module can make the extension need that module's `libstdc++`
+at run time.
+
+Linux issues the Mac never showed:
+
 - Keep the venv off slow parallel filesystems: torch and vLLM import tens of
   thousands of files in every PE and worker process. On Delta, a venv on
   HDD-backed Lustre did not finish `import numpy` in 280 s on a GPU node; pack
@@ -56,7 +43,7 @@ Linux issues the Mac never showed (found on Delta, glibc 2.34, GCC 14):
 ## 2. Layer checks (CPU only, minutes)
 
 ```bash
-python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/contract.py      # 58/58
+python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/contract.py      # 59/59
 python tests/ray_compat/contract.py                                                   # oracle
 python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/engine_process.py spawn
 python -m charmrun.start +p8 -m charm4py.ray.launch tests/ray_compat/refcount_stress.py
@@ -77,8 +64,10 @@ python -m charmrun.start +p4 -m charm4py.ray.launch $G 1                 # TP=1
 python -m charmrun.start +p4 -m charm4py.ray.launch $G 2                 # TP=2 (NCCL)
 python -m charmrun.start +p4 -m charm4py.ray.launch $G 1 2               # PP=2
 ray start --head; RAY_ADDRESS=auto python $G 2; ray stop                  # oracle
-# vLLM's own executor tests (they assume 4 GPUs)
-cd vllm && python -m charmrun.start +p4 -m charm4py.ray.launch -m pytest \
+# vLLM's own executor tests (they assume 4 GPUs); run them from a checkout that
+# holds tests/ but not vllm/, which would hide the installed package:
+#   git clone -b v0.35.0 --depth 1 --filter=blob:none --sparse <vllm> vt; git -C vt sparse-checkout set tests
+cd vt && python -m charmrun.start +p4 -m charm4py.ray.launch -m pytest \
     tests/distributed/test_ray_v2_executor.py
 ```
 
@@ -124,7 +113,7 @@ one process per PE as before, and pass the total PE count with `+pe`:
 ```bash
 # in an allocation of 3 nodes, 2 tasks and 1 GPU per node; the env must be on every node
 export FI_CXI_RX_MATCH_MODE=hybrid       # Slingshot: CXI list-entry exhaustion otherwise
-export PMI_MAX_KVS_ENTRIES=1000          # see below
+export PMI_MAX_KVS_ENTRIES=1000          # Cray PMI2 only, see below
 srun --unbuffered --kill-on-bad-exit=1 -N 3 --ntasks-per-node=2 \
     python -m charm4py.ray.launch tests/ray_compat/vllm_generate.py 2 +pe 6
 ```
