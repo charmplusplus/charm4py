@@ -37,8 +37,8 @@ The suite assumes one node with 4 CPUs and 2 GPUs, which it requests from
 
 | Backend | Result |
 |---|---|
-| Ray 2.56.1 | 59/59 |
-| charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8`, Apple M-series | 59/59 |
+| Ray 2.56.1 | 61/61 |
+| charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8`, Apple M-series | 61/61 |
 | charm4py.ray `--in-process`, `+p4` | fails the isolation tests, and driver threads and actor crashes take a PE down (by design) |
 
 ## How it works
@@ -146,6 +146,12 @@ workers): DP=2 serves identical completions on charm4py.ray and on Ray, and
 shuts down cleanly on SIGINT. On one machine both need `VLLM_HOST_IP=127.0.0.1`,
 since vLLM takes the LAN address as the DP master while a local Ray node is
 127.0.0.1.
+
+`vllm_in_actors.py` starts two vLLM replicas inside actors of the program's
+own, each in a placement group and with a `runtime_env` that sets `PYTHONPATH`.
+vLLM's tests of this layout, `tests/distributed/test_ray_v2_executor_e2e.py`,
+do not pass: their actors have `async def` methods, which charm4py.ray does not
+run (see "Known gaps").
 
 `vllm_cycles.py` creates, uses and shuts down an `LLM` repeatedly: 25 TP=2
 cycles give identical text and leave no resources, objects or processes behind;

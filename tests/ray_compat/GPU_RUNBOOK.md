@@ -43,7 +43,7 @@ Linux issues the Mac never showed:
 ## 2. Layer checks (CPU only, minutes)
 
 ```bash
-python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/contract.py      # 59/59
+python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/contract.py      # 61/61
 python tests/ray_compat/contract.py                                                   # oracle
 python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/engine_process.py spawn
 python -m charmrun.start +p8 -m charm4py.ray.launch tests/ray_compat/refcount_stress.py
