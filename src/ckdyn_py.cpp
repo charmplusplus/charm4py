@@ -2583,10 +2583,17 @@ CkDynCallback callback_from(nb::handle h) {
 // ---------------------------------------------------------------------------
 // Worker pool (SPEC 2.6)
 
-// run function of every worker greenlet: worker_main(fn, args)
+// run function of every worker greenlet: worker_main([fn, args]). A greenlet
+// keeps the arguments it was started with until its run function returns, which
+// a pooled worker's does not: the first task comes in a list, emptied here, so
+// that the worker does not keep that task's arguments alive.
 PyObject *worker_main(PyObject *, PyObject *const *a, Py_ssize_t nargs) {
-  if (nargs != 2) { PyErr_SetString(PyExc_TypeError, "worker_main(fn, args)"); return nullptr; }
-  PyObject *fn = Py_NewRef(a[0]), *args = Py_NewRef(a[1]);
+  if (nargs != 1 || !PyList_CheckExact(a[0]) || PyList_GET_SIZE(a[0]) != 2) {
+    PyErr_SetString(PyExc_TypeError, "worker_main([fn, args])");
+    return nullptr;
+  }
+  PyObject *fn = Py_NewRef(PyList_GET_ITEM(a[0], 0)), *args = Py_NewRef(PyList_GET_ITEM(a[0], 1));
+  if (PyList_SetSlice(a[0], 0, 2, nullptr) < 0) { Py_DECREF(fn); Py_DECREF(args); return nullptr; }
   for (;;) {
     PyObject *r = PyObject_Call(fn, args, nullptr);
     Py_DECREF(fn); Py_DECREF(args);
@@ -2689,6 +2696,7 @@ PyObject *py_spawn(PyObject *, PyObject *const *a, Py_ssize_t nargs) {
   for (Py_ssize_t i = 2; i < nargs; i++) PyTuple_SET_ITEM(args, i - 2, Py_NewRef(a[i]));
   PyGreenlet *cur = PyGreenlet_GetCurrent();
   PyGreenlet *w;
+  bool fresh = false;   // a new worker takes its first task in a list (worker_main)
   if (!tls.idle.empty()) {
     w = (PyGreenlet *)tls.idle.back();
     tls.idle.pop_back();
@@ -2696,10 +2704,17 @@ PyObject *py_spawn(PyObject *, PyObject *const *a, Py_ssize_t nargs) {
   } else {
     w = PyGreenlet_New(g_worker_main, cur);
     if (!w) { Py_DECREF(cur); Py_DECREF(args); return nullptr; }
+    fresh = true;
   }
   Py_DECREF(cur);
   PyObject *task = PyTuple_Pack(2, a[1], args);
   Py_DECREF(args);
+  if (task && fresh) {
+    PyObject *first = PySequence_List(task);
+    Py_DECREF(task);
+    task = first ? PyTuple_Pack(1, first) : nullptr;
+    Py_XDECREF(first);
+  }
   PyObject *r = nullptr;
   if (task) {
     tls.coros[(PyObject *)w] = rec;
