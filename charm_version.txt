@@ -2,14 +2,12 @@
 # CHARM4PY_CHARM_BUILD_DIR nor CHARM4PY_CHARM_DIR is set (tools/build_charm.py).
 # Format: one "key value" pair per line; '#' starts a comment.
 #
-# The pin is a commit of Charm++'s recharm branch after release tag
-# v9.0.0-beta1 (the first release with CkDyn, the layer this package binds
-# to). It includes charm PR #4248, which deletes the charm4py 1.x Ext API
-# (the CMK_CHARM4PY build macro is now CMK_LIBCHARM_SHARED), and charm PR
-# #4337, which keeps the static CUDA runtime off the libcharm.so link
-# (charm issue #4327).
+# The pin on branch ray-dev is the head of Charm++'s recharm branch on
+# 2026-12-21, ahead of main's pin (d045c9153). For Ray it matters that this
+# Reconverse (4c7d339) returns from a send that LCI cannot take yet instead of
+# retrying in place (reconverse #348).
 # Reconverse is the contrib/reconverse submodule at whatever commit this
 # Charm++ commit records.
 repository https://github.com/charmplusplus/charm.git
 branch recharm
-commit d045c9153d0ddcd2eacf6a97450a4d440ede3f91
+commit 56a99e1c034802987b744fca7fc6c9df64646d87
