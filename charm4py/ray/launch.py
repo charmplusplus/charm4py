@@ -118,9 +118,9 @@ def _launch():
         # when it exits; the Charm4py processes keep serving it until then
         import signal
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-    shim = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shim')
+    from ._proc import SHIM_DIR
     os.environ['PYTHONPATH'] = os.pathsep.join(
-        [shim] + [p for p in os.environ.get('PYTHONPATH', '').split(os.pathsep) if p])
+        [SHIM_DIR] + [p for p in os.environ.get('PYTHONPATH', '').split(os.pathsep) if p])
     from charm4py import charm, Chare, Group
     from charm4py.ray import api
 

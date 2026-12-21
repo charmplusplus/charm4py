@@ -1,9 +1,11 @@
 """``ray.get_runtime_context()``."""
 
+import copy
 import json
 
 from . import api
 from ._options import ACCELERATOR_KEYS
+from .runtime_env import RuntimeEnv
 
 
 class RuntimeContext(object):
@@ -59,10 +61,16 @@ class RuntimeContext(object):
 
     @property
     def runtime_env(self):
+        """A RuntimeEnv of the caller's own, as in Ray: changing it changes
+        nothing else."""
         ctx = self._ctx()
         if ctx is not None and ctx.runtime_env is not None:
-            return dict(ctx.runtime_env)
-        return dict(api._current_job().get('runtime_env') or {})
+            current = ctx.runtime_env
+        else:
+            current = api._current_job().get('runtime_env') or {}
+        env = RuntimeEnv()
+        env.update(copy.deepcopy(dict(current)))
+        return env
 
     def get_runtime_env_string(self):
         return json.dumps(self.runtime_env)

@@ -1,6 +1,8 @@
 """``ray.runtime_env``: RuntimeEnv is a dict, usable wherever a runtime_env dict
 is (only ``env_vars`` and ``config`` take effect in charm4py.ray; see _options)."""
 
+import copy
+
 
 class RuntimeEnvConfig(dict):
 
@@ -54,7 +56,7 @@ class RuntimeEnv(dict):
         return self.get('working_dir') is not None
 
     def to_dict(self):
-        return dict(self)
+        return copy.deepcopy(dict(self))
 
 
 __all__ = ['RuntimeEnvConfig', 'RuntimeEnv']

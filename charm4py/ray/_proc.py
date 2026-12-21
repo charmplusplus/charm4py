@@ -27,9 +27,28 @@ _poll_due = None        # when that poll runs (monotonic), None if none is sched
 _last_message = 0.0
 
 
+# makes `import ray` load charm4py.ray in processes the job's processes start
+SHIM_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_shim')
+_CHARM4PY_PARENT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
 def _charm():
     import charm4py
     return charm4py.charm
+
+
+def _worker_python_path(requested):
+    """PYTHONPATH for a worker whose runtime_env sets it. The value replaces the
+    inherited one, as in Ray, except for the two entries the worker and the
+    processes it starts need: the shim, first, so that it is found before an
+    installed Ray, and charm4py's own directory if it was on PYTHONPATH."""
+    inherited = os.environ.get('PYTHONPATH', '').split(os.pathsep)
+    paths = [p for p in requested.split(os.pathsep) if p and p != SHIM_DIR]
+    if SHIM_DIR in inherited:
+        paths.insert(0, SHIM_DIR)
+    if _CHARM4PY_PARENT in inherited and _CHARM4PY_PARENT not in paths:
+        paths.append(_CHARM4PY_PARENT)
+    return os.pathsep.join(paths)
 
 
 class WorkerProcess(object):
@@ -53,6 +72,8 @@ class WorkerProcess(object):
         parent_sock, child_sock = socket.socketpair()
         full_env = dict(os.environ)
         full_env.update(env)
+        if 'PYTHONPATH' in env:
+            full_env['PYTHONPATH'] = _worker_python_path(env['PYTHONPATH'])
         full_env['CHARM_NOLOAD'] = '1'          # the worker does not load Charm++
         full_env['CHARM4PY_RAY_WORKER'] = '1'
         cmd = [sys.executable, '-m', 'charm4py.ray._worker_main', str(child_sock.fileno())]

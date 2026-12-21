@@ -874,6 +874,53 @@ def test_runtime_env_class_and_task_env_vars():
     ray.kill(actor)
 
 
+@ray.remote
+def change_own_runtime_env():
+    from ray.runtime_env import RuntimeEnv
+    env = ray.get_runtime_context().runtime_env
+    as_dict = env.to_dict()
+    as_dict['env_vars']['CONTRACT_TASK_ENV'] = 'changed'
+    kept = env['env_vars']['CONTRACT_TASK_ENV']
+    env['env_vars']['CONTRACT_TASK_ENV'] = 'changed'
+    again = ray.get_runtime_context().runtime_env['env_vars']['CONTRACT_TASK_ENV']
+    return isinstance(env, RuntimeEnv), type(as_dict) is dict, kept, again
+
+
+@test
+def test_runtime_env_in_context():
+    # vLLM calls runtime_env.to_dict() and masks the values in what it returns
+    env = {'env_vars': {'CONTRACT_TASK_ENV': 'x'}}
+    result = ray.get(change_own_runtime_env.options(runtime_env=env).remote())
+    check(tuple(result) == (True, True, 'x', 'x'), result)
+    check(ray.get_runtime_context().runtime_env.to_dict().get('env_vars', {}) == {})
+
+
+@ray.remote
+class StartsProcess:
+    def ray_in_child(self):
+        """Which ray a process started by this actor imports, and its sys.path."""
+        import subprocess
+        code = ('import json, sys, ray; '
+                'print(json.dumps([getattr(ray, "__charm4py__", False), sys.path]))')
+        out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
+        check(out.returncode == 0, out.stderr[-500:])
+        return json.loads(out.stdout.splitlines()[-1])
+
+
+@test
+def test_runtime_env_python_path():
+    """vLLM's end-to-end tests set PYTHONPATH in a runtime_env and start the
+    engine process from an actor; that process must still get the same ray."""
+    import tempfile
+    path = os.path.realpath(tempfile.mkdtemp())
+    actor = StartsProcess.options(runtime_env={'env_vars': {'PYTHONPATH': path}}).remote()
+    same_ray, sys_path = ray.get(actor.ray_in_child.remote(), timeout=60)
+    check(same_ray == getattr(ray, '__charm4py__', False), 'the child imported another ray')
+    check(path in sys_path, sys_path)
+    ray.kill(actor)
+    os.rmdir(path)
+
+
 @test
 def test_state_list_nodes():
     from ray.util.state import list_nodes
