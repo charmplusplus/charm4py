@@ -2,7 +2,11 @@
 
 Status as of 2026-12-21, branch `ray-dev`: moved to charm4py 2 and the head of
 Charm++ `recharm`, and checked with vLLM v0.35.0 on TACC Horizon (GB200), on one
-node and on three. Everything below that carries an earlier date was measured
+node and on three. vLLM's elastic scaling (2 -> 4 -> 2 engines on one node) works
+and takes the same time as with Ray (runbook, section 3): the Ray calls are a
+small part of it, and about half of a scale-up is starting processes and
+importing vLLM. Keeping worker processes ready with vLLM imported is the part a
+runtime could shorten. Everything below that carries an earlier date was measured
 with charm4py 1.x. Open: async actor methods (vLLM's end-to-end Ray tests use
 them), surviving the loss of a node, and measuring the comparison with Ray
 again on this version.
@@ -81,7 +85,7 @@ Main files: `charm4py/ray/api.py`, `_hosts.py` (PE-side chares), `_control.py`,
 
 | Command (under `python -m charmrun.start +pN -m charm4py.ray.launch ...`) | Expect |
 |---|---|
-| `tests/ray_compat/contract.py` (also with plain `python`, real Ray) | 61/61 |
+| `tests/ray_compat/contract.py` (also with plain `python`, real Ray) | 62/62 |
 | `CHARM4PY_RAY_FAKE_NODES=3` ... `+p6` `tests/ray_compat/multinode.py` | 10/10 (Ray: `ray_oracle_cluster()`) |
 | `+p8` `tests/ray_compat/refcount_stress.py` | PASS, store ends empty |
 | `tests/ray_compat/engine_process.py fork` / `spawn` | PASS |
@@ -124,7 +128,7 @@ The Charm4py regression set (examples and `tests/`: futures, pool, channels,
 ### Set up on a new Linux machine
 
 Follow `tests/ray_compat/GPU_RUNBOOK.md` sections 0-2, then run the layer
-checks (contract 61/61 at `+p4`; multinode with fake nodes 10/10). On a GPU node
+checks (contract 62/62 at `+p4`; multinode with fake nodes 10/10). On a GPU node
 continue with section 3; expected numbers are in its results table. Keep the
 venv on a local disk: torch and vLLM import tens of thousands of files in every
 process (on Delta's Lustre this took minutes per process).

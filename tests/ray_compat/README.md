@@ -37,9 +37,9 @@ The suite assumes one node with 4 CPUs and 2 GPUs, which it requests from
 
 | Backend | Result |
 |---|---|
-| Ray 2.56.1 | 61/61 |
-| charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8`, Apple M-series | 61/61 |
-| the same, `+p4`, Horizon (GB200, aarch64 Linux) | 61/61 |
+| Ray 2.56.1 | 62/62 |
+| charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8`, Apple M-series | 62/62 |
+| the same, `+p4`, Horizon (GB200, aarch64 Linux), before the elastic scaling test was added | 61/61 |
 | charm4py.ray `--in-process`, `+p4` | fails the isolation tests, and driver threads and actor crashes take a PE down (by design) |
 
 ## How it works
@@ -153,6 +153,10 @@ own, each in a placement group and with a `runtime_env` that sets `PYTHONPATH`.
 vLLM's tests of this layout, `tests/distributed/test_ray_v2_executor_e2e.py`,
 do not pass: their actors have `async def` methods, which charm4py.ray does not
 run (see "Known gaps").
+
+`vllm_elastic.py` scales a vLLM server from 2 to 4 engines and back, several
+times, on 4 GPUs (results in `GPU_RUNBOOK.md`). The contract test
+`test_fake_vllm_elastic_scaling` makes the same Ray calls without a model.
 
 `vllm_cycles.py` creates, uses and shuts down an `LLM` repeatedly: 25 TP=2
 cycles give identical text and leave no resources, objects or processes behind;

@@ -43,7 +43,7 @@ Linux issues the Mac never showed:
 ## 2. Layer checks (CPU only, minutes)
 
 ```bash
-python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/contract.py      # 61/61
+python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/contract.py      # 62/62
 python tests/ray_compat/contract.py                                                   # oracle
 python -m charmrun.start +p4 -m charm4py.ray.launch tests/ray_compat/engine_process.py spawn
 python -m charmrun.start +p8 -m charm4py.ray.launch tests/ray_compat/refcount_stress.py
@@ -128,6 +128,51 @@ directory that holds the compiled kernels (default: the home directory).
 
 After runs on real Ray, `/dev/shm` still holds vLLM's message queues (`psm_*`,
 up to 240 MB each); after runs on charm4py.ray it is empty.
+
+### Elastic scaling
+
+vLLM changes the number of data-parallel engines of a running mixture-of-experts
+server only with its Ray backend. `vllm_elastic.py` (how to run it is in the
+file) and vLLM's own test need 4 GPUs, NIXL and vLLM's `tests/` directory:
+
+```bash
+pip install nixl-cu13==1.5.2 && pip install --no-deps nixl==1.5.2
+cd vt        # the checkout with tests/ from above
+export VLLM_HOST_IP=127.0.0.1      # the node's address in ray.nodes(); real Ray uses the real one
+python -m charmrun.start +p4 -m charm4py.ray.launch <charm4py>/tests/ray_compat/vllm_elastic.py 3
+python -m charmrun.start +p4 -m charm4py.ray.launch -m pytest -v -s \
+    tests/distributed/test_elastic_ep.py -k "enforce_eager_none or enforce_eager_heavy"
+```
+
+Results on TACC Horizon, one node with 4 GB200 GPUs, `+p4` (2026-12-21, job
+148253; DeepSeek-V2-Lite-Chat, 2 -> 4 -> 2 engines, light traffic). Mean and
+range of 6 cycles per backend, two servers of 3 cycles each, in alternating
+order; lower is better:
+
+| Time (s) | charm4py.ray | Ray 2.56.1 |
+|---|---|---|
+| scale up, 2 -> 4 | 40.2 (39.3-41.3) | 40.0 (38.4-42.0) |
+| of which requests are turned away | 11.5 (10.9-12.2) | 11.3 (10.3-12.2) |
+| scale down, 4 -> 2 | 5.6 (4.9-6.0) | 5.6 (5.1-6.5) |
+| of which requests are turned away | 4.4 (3.6-4.7) | 4.4 (3.9-5.2) |
+| scale down done until the GPUs' memory is released | 2.3 (1.9-2.6) | 2.5 (2.3-2.6) |
+
+- There is no difference between the backends. In the first cycle of a server,
+  about 19 s of scaling up pass before the new workers join their process
+  groups (starting processes and importing vLLM), 2 s are loading weights and
+  about 15 s are vLLM's own preparation and switch, on both.
+- Every engine answered after every step, with the same text each time.
+- vLLM's test passes on both (2 of its 6 variants were run). Its GSM8K accuracy
+  was 0.65-0.67 on charm4py.ray and 0.66-0.69 on Ray before and after scaling
+  up; the value after scaling down is checked by the test but not printed.
+- **vLLM 0.35.0 does not release all memory of removed engines, on either
+  backend.** Each cycle leaves another 13.7 GB in use on each GPU that was
+  freed, with no process listed for it. After 3 cycles the next scale-up fails
+  ("Free memory on device ... is less than desired GPU memory utilization");
+  this happened in all four runs that tried a 4th cycle. It goes away when the
+  server stops. A later vLLM commit, `5d2b8545e8` (#63134), shares one NIXL
+  agent between reconfigurations and disconnects from removed peers; whether it
+  fixes this was not tried.
 
 ## 4. Multi-node
 
