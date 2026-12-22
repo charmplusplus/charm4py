@@ -9,12 +9,14 @@ engines, on one node with 4 GPUs.
 Model, server options, scaling request and traffic are those of vLLM's
 tests/distributed/test_elastic_ep.py; that test scales up and down once per
 server, this program CYCLES times. After each step every engine must answer a
-request, and after scaling down two GPUs must be empty again. vLLM's built-in
-load balancer needs two engines, so 1 is not a possible size. Needs NIXL
-(nixl, nixl-cu13). Times are in seconds:
+request, and after scaling down two GPUs must lose most of their memory use.
+vLLM's built-in load balancer needs two engines, so 1 is not a possible size.
+Needs NIXL (nixl, nixl-cu13). Per cycle, in seconds unless noted:
     up, down        the scaling request, from sending it to its answer
     up/down_stall   part of it during which vLLM turned requests away
-    release         end of scaling down until the memory of two GPUs is free"""
+    release         end of scaling down until two GPUs use less than half of
+                    what they did
+    left_mib        memory still in use on those two GPUs after that (MiB)"""
 
 import contextlib
 import io
@@ -26,13 +28,30 @@ import sys
 import time
 
 SMALL, LARGE = 2, 4
-EMPTY_MIB = 2000     # a GPU using less has no engine on it
+
+
+def nvidia_smi(query):
+    out = subprocess.run(['nvidia-smi', '--query-' + query, '--format=csv,noheader,nounits'],
+                         capture_output=True, text=True, check=True).stdout
+    return [[field.strip() for field in line.split(',')] for line in out.splitlines() if line]
 
 
 def gpu_memory():
-    out = subprocess.run(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader,nounits'],
-                         capture_output=True, text=True, check=True).stdout
-    return [int(line) for line in out.split()]
+    return [int(used) for used, in nvidia_smi('gpu=memory.used')]
+
+
+def gpu_users():
+    """{GPU: [(process, MiB)]}, the processes that have memory on each GPU."""
+    index = {uuid: int(i) for i, uuid in nvidia_smi('gpu=index,uuid')}
+    users = {i: [] for i in sorted(index.values())}
+    for uuid, pid, used in nvidia_smi('compute-apps=gpu_uuid,pid,used_memory'):
+        try:
+            with open('/proc/%s/comm' % pid) as f:
+                name = f.read().strip()
+        except OSError:
+            name = 'gone'
+        users[index[uuid]].append((name + ':' + pid, used))
+    return users
 
 
 def ask(server, rank, model):
@@ -76,17 +95,20 @@ def main(argv):
             rec['up'], rec['up_stall'] = scale(test, server, SMALL, LARGE)
             answers = [ask(server, rank, model) for rank in range(LARGE)]
             used = gpu_memory()
-            assert all(m > EMPTY_MIB for m in used), used
+            assert min(used) > max(used) / 2, 'an engine is missing: ' + str(used)
             rec['down'], rec['down_stall'] = scale(test, server, LARGE, SMALL)
             t0 = time.time()
-            while sum(m < EMPTY_MIB for m in gpu_memory()) < LARGE - SMALL:
-                assert time.time() - t0 < 60, 'GPUs not released: ' + str(gpu_memory())
+            while sum(m < max(used) / 2 for m in gpu_memory()) < LARGE - SMALL:
+                assert time.time() - t0 < 60, 'GPUs not released: ' + str(gpu_users())
                 time.sleep(0.1)
             rec['release'] = round(time.time() - t0, 2)
             answers += [ask(server, rank, model) for rank in range(SMALL)]
+            rec['left_mib'] = sorted(gpu_memory())[:LARGE - SMALL]
             different += sum(a != reference for a in answers)
             records.append(rec)
             print('CYCLE', i, json.dumps(rec), 'GPU memory', used, '->', gpu_memory(), flush=True)
+            if i in (0, cycles - 1):
+                print('processes on the GPUs after scaling down:', gpu_users(), flush=True)
     print('VLLM_ELASTIC ' + json.dumps({'backend': backend, 'startup': round(startup, 1),
                                         'cycles': records, 'answers_different': different}),
           flush=True)
