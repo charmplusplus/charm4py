@@ -861,6 +861,100 @@ def test_fake_vllm_v2_lifecycle():
           'no leaked reservation')
 
 
+@ray.remote
+class FakeEngineCore:
+    """vLLM's DPMoEEngineCoreActor: it runs on the CPU bundle of its placement
+    group and creates its executor's worker on the GPU bundle."""
+
+    def __init__(self, dp_rank):
+        self.worker = FakeVllmWorker.options(
+            name='contract_vllm_worker_dp' + str(dp_rank), num_cpus=0, num_gpus=1,
+            scheduling_strategy=PlacementGroupSchedulingStrategy(
+                placement_group=get_current_placement_group(), placement_group_bundle_index=0),
+        ).remote({'model': 'fake'}, dp_rank, None, True)
+        _, self.gpus = ray.get(self.worker.get_node_and_physical_gpu_ids.remote())
+        self.run_ref = self.worker.run.remote(600)
+
+    def wait_for_init(self):
+        return self.gpus
+
+    def run(self):
+        time.sleep(600)
+
+
+@test
+def test_fake_vllm_elastic_scaling():
+    """CoreEngineActorManager's elastic scaling: engines are added by a thread
+    and removed with their placement groups, again and again under the same
+    names, while another thread watches every engine's run() with ray.wait."""
+    import threading
+    from ray._private.state import available_resources_per_node, total_resources_per_node
+    engines, run_refs, unexpected, errors = [], [], [], []
+    stop = threading.Event()
+
+    def add_engines(new_size):
+        to_create, new = new_size - len(engines), []
+        total = total_resources_per_node()
+        for node_id, free in available_resources_per_node().items():
+            ip = [k for k in free if k.startswith('node:') and k != 'node:__internal_head__'
+                  and '_group_' not in k][0]
+            check(int(total[node_id]['GPU']) == NUM_GPUS)
+            for _ in range(min(int(free.get('GPU', 0)), to_create - len(new))):
+                rank = len(engines) + len(new)
+                pg = placement_group([{'GPU': 1.0, ip: 0.001}, {'CPU': 1.0}],
+                                     strategy='STRICT_PACK', name='contract_dp_rank_' + str(rank))
+                new.append((pg, FakeEngineCore.options(
+                    scheduling_strategy=PlacementGroupSchedulingStrategy(
+                        placement_group=pg, placement_group_bundle_index=1)).remote(rank)))
+        check(len(new) == to_create, 'not enough free GPUs')
+        gpus = ray.get([e.wait_for_init.remote() for _, e in new], timeout=60)
+        engines.extend(new)
+        run_refs.extend([e.run.remote() for _, e in new])
+        return gpus
+
+    def in_thread(fn, *args):
+        out = []
+
+        def run():
+            try:
+                out.append(fn(*args))
+            except BaseException as e:
+                errors.append(e)
+        t = threading.Thread(target=run)
+        t.start()
+        t.join(90)
+        check(not errors and out, 'scaling failed: ' + repr(errors[:1]))
+        return out[0]
+
+    def monitor():
+        while not stop.is_set():
+            done, _ = ray.wait(list(run_refs), timeout=0.5)
+            unexpected.extend(r for r in done if r in run_refs and not stop.is_set())
+
+    first = in_thread(add_engines, 1)
+    watcher = threading.Thread(target=monitor)
+    watcher.start()
+    try:
+        for _ in range(3):
+            second = in_thread(add_engines, 2)
+            check(sorted(first[0] + second[0]) == [0, 1], 'each engine has its own GPU')
+            ref = run_refs.pop()
+            pg, engine = engines.pop()
+            remove_placement_group(pg)
+            raises(ray.exceptions.RayActorError, ray.get, ref, timeout=30)
+            check(eventually(lambda: ray.available_resources().get('GPU', 0) == NUM_GPUS - 1),
+                  'the removed engine\'s GPU is free again')
+        check(not unexpected, 'the monitor saw a failure of an engine that was kept')
+    finally:
+        stop.set()
+        watcher.join(10)
+        for pg, engine in engines:
+            ray.kill(engine)
+            remove_placement_group(pg)
+    check(eventually(lambda: ray.available_resources().get('GPU', 0) == NUM_GPUS),
+          'no leaked reservation')
+
+
 @test
 def test_runtime_env_class_and_task_env_vars():
     from ray.runtime_env import RuntimeEnv
