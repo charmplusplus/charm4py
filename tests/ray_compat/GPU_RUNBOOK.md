@@ -161,7 +161,9 @@ order; lower is better:
   about 19 s of scaling up pass before the new workers join their process
   groups (starting processes and importing vLLM), 2 s are loading weights and
   about 15 s are vLLM's own preparation and switch, on both.
-- Every engine answered after every step, with the same text each time.
+- Every engine answered after every step. The text was the same each time in the
+  two one-cycle runs made first; the longer runs ended (see below) before
+  reporting that comparison.
 - vLLM's test passes on both (2 of its 6 variants were run). Its GSM8K accuracy
   was 0.65-0.67 on charm4py.ray and 0.66-0.69 on Ray before and after scaling
   up; the value after scaling down is checked by the test but not printed.
