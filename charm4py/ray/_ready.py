@@ -14,6 +14,8 @@ ran. A ready process is started with the same environment and imports the same
 modules in the same order, so it is in the state a new process would reach at
 that point. Modules the actor imports later are left to it: its code may prepare
 for such an import (vLLM sets UCX_RCACHE_MAX_UNRELEASED before it imports NIXL).
+Those known not to need it can be named in CHARM4PY_RAY_READY_PRELOAD (comma
+separated); every ready process imports them too, after the others.
 
 The environment must match exactly, because modules may read it while they are
 imported. Variables known to be read only later can be named in

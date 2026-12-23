@@ -306,7 +306,9 @@ def _become_ready(channel, info, api):
     waits for the actor. Returns False if the host is gone."""
     import importlib
     _add_job_paths({'sys_path': info['job_sys_path']})
+    extra = os.environ.get('CHARM4PY_RAY_READY_PRELOAD', '')
     names = [n for n in info['preload'] if n not in ('__main__', '__mp_main__')]
+    names += [n.strip() for n in extra.split(',') if n.strip()]
     missing = 0
     for name in names:
         if name not in sys.modules:

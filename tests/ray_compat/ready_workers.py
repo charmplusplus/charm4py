@@ -16,7 +16,8 @@ import time
 import traceback
 
 SETTINGS = {'CHARM4PY_RAY_READY_WORKERS': '1', 'CHARM4PY_RAY_READY_MIN_MODULES': '1',
-            'CHARM4PY_RAY_READY_DELAY': '0.3', 'CHARM4PY_RAY_READY_LATE_ENV': 'LATE_VAR'}
+            'CHARM4PY_RAY_READY_DELAY': '0.3', 'CHARM4PY_RAY_READY_LATE_ENV': 'LATE_VAR',
+            'CHARM4PY_RAY_READY_PRELOAD': 'ready_mod_extra, ready_mod_absent'}
 # (read when the runtime starts, in processes that import this file first)
 os.environ.update(SETTINGS)
 
@@ -28,6 +29,8 @@ MODULES = {
     'sndhdr_missing_ok.py': 'import os\nAT_IMPORT = os.environ.get("KIND_VAR")\n'
                             'PID = os.getpid()\n',
     'ready_mod_b.py': 'import time\ntime.sleep(0.5)\nIMPORTED = time.time()\n',
+    # only named in CHARM4PY_RAY_READY_PRELOAD
+    'ready_mod_extra.py': '',
     # imported by the constructor, after it prepared the environment for it
     'ready_mod_late.py': 'import os\nAT_IMPORT = os.environ.get("SET_BY_CTOR")\n',
     # another class called Actor
@@ -45,6 +48,7 @@ import ready_mod_a, ready_mod_b, sndhdr_missing_ok
 class Actor:
     def __init__(self, exit_code=None):
         self.early = 'ready_mod_late' in sys.modules
+        self.extra = 'ready_mod_extra' in sys.modules
         os.environ['SET_BY_CTOR'] = 'yes'
         import ready_mod_late
         self.late = ready_mod_late.AT_IMPORT
@@ -53,6 +57,7 @@ class Actor:
         from charm4py.ray import _ready
         ctx = ray.get_runtime_context()
         return dict(pid=os.getpid(), ready=_ready.given, early=self.early, late=self.late,
+                    extra=self.extra,
                     at_import=sndhdr_missing_ok.AT_IMPORT, kind_var=os.environ.get('KIND_VAR'),
                     late_var=os.environ.get('LATE_VAR'), actor_id=ctx.get_actor_id(),
                     cuda=os.environ.get('CUDA_VISIBLE_DEVICES'),
@@ -142,6 +147,7 @@ def test_second_actor_is_ready():
     # the same state as in a new process
     assert got['at_import'] == got['kind_var'] == first['at_import'] == 'one', got
     assert (got['early'], got['late']) == (first['early'], first['late']) == (False, 'yes'), got
+    assert (first['extra'], got['extra']) == (False, True), got
     assert ray.get(a.put_get.remote([1, 'x'])) == [1, 'x']
     ray.kill(a)
 

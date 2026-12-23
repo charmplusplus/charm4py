@@ -122,7 +122,7 @@ keeps N idle processes per kind of actor that have already imported it
   usual, and its worker reports the modules it has loaded when the constructor is
   about to run. Ready processes import the same modules in the same order. What
   the actor imports later is left to it, because its code may prepare for such an
-  import.
+  import. `CHARM4PY_RAY_READY_PRELOAD` names modules to import as well.
 - **The environment is exact.** A ready process starts with the kind's
   variables, so modules that read them while being imported see the right values.
   `CHARM4PY_RAY_READY_LATE_ENV` names variables that are known to be read only
