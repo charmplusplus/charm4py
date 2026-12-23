@@ -61,8 +61,10 @@ jobs:
           python -m pip install -v dist/charm4py-*.tar.gz
       - name: Install the test dependencies
         run: |
-          # examples/ray/parameter_server.py needs torch, torchvision, filelock;
-          # the CPU-only torch on Linux (the default one carries CUDA)
+          # the packages in the "requires" of tests in test_config.json:
+          # examples/ray/parameter_server.py needs torch, torchvision, filelock,
+          # mandelbrot.py matplotlib; the CPU-only torch on Linux (the default
+          # one carries CUDA)
           if [ "$RUNNER_OS" = Linux ]; then
             python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           else
@@ -80,7 +82,9 @@ jobs:
           python -m charmrun.start examples/simple/hello_world.py +p2
           export CHARM4PY_TEST_NUM_PROCESSES=2
           export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
-          python auto_test.py
+          # --require-all: the packages installed above must be found, so that
+          # no test that needs them is skipped
+          python auto_test.py --require-all
       - uses: actions/upload-artifact@v7
         if: always()
         with:

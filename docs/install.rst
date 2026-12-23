@@ -152,9 +152,44 @@ With an editable install, Python changes take effect at once; after a change to
 On Linux the build needs ``patchelf`` (pip installs it in an isolated build;
 with ``--no-build-isolation``, ``pip install patchelf`` first).
 
-The test suite, from the source tree::
+Running the test suite
+----------------------
+
+``auto_test.py`` runs the tests listed in ``test_config.json`` and stops at
+the first failure (``--keep-going`` runs them all and lists the failures at
+the end). ``CHARM4PY_TEST_NUM_PROCESSES`` sets the number of processes
+(default 4; the tests that need 4 run with 4 when it is lower). With an
+editable install (``pip install -e .``), run it in the source tree::
 
     $ CHARM4PY_TEST_NUM_PROCESSES=2 python auto_test.py
+
+With a wheel or ``pip install .``, run it from a copy outside the source tree:
+in the source tree, the ``charm4py`` and ``charmrun`` directories there would
+be imported instead of the installed package::
+
+    $ D=$(mktemp -d)
+    $ cp -r auto_test.py test_config.json tests examples "$D"
+    $ cd "$D" && CHARM4PY_TEST_NUM_PROCESSES=2 python auto_test.py
+
+For a wheel, run these commands in a checkout of the source of the installed
+version, so that the tests match the package.
+
+Some tests need packages that Charm4py does not install, and are skipped,
+with a line saying so, when they are missing:
+
+* ``examples/ray/parameter_server.py`` (two tests): ``torch``,
+  ``torchvision`` and ``filelock``. On macOS the CI sets
+  ``OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`` for this test; it may be needed;
+* ``examples/ray/mandelbrot/mandelbrot.py``: ``matplotlib``;
+* the Numba examples (``fib-numba``, ``nqueen-numba``, ``wave2d``):
+  ``numba``;
+* the device tests (``tests/thin/device.py``, ``device_persistent.py``,
+  ``cupy_exit.py`` and ``tests/cuda``): ``cupy`` and a CUDA or HIP build of
+  Charm++.
+
+The summary at the end counts the skipped tests. ``--require-all`` makes a
+missing package of the first two kinds an error instead of a skip; the CI uses
+it.
 
 Running: one PE per process
 ---------------------------

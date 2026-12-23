@@ -8,10 +8,24 @@ import os
 import shutil
 from collections import defaultdict
 import json
+import argparse
+import importlib.util
 
 
 if len(sys.argv) == 2 and sys.argv[1] == '-version_check':
     exit(sys.version_info[0])
+
+parser = argparse.ArgumentParser(description='Run the Charm4py test suite (test_config.json)')
+parser.add_argument('--keep-going', action='store_true',
+                    help='after a failing test, run the remaining ones; list the failures at the end')
+parser.add_argument('--require-all', action='store_true',
+                    help='fail, before running any test, if a package that a test lists in '
+                         '"requires" is missing, instead of skipping that test (used by CI)')
+cmdline = parser.parse_args()
+
+# the tests write to the same stdout: print the runner's lines when they happen,
+# also when stdout is a file
+sys.stdout.reconfigure(line_buffering=True)
 
 
 def searchForPython(python_implementations):
@@ -67,16 +81,76 @@ interfaces = ['cython']
 with open('test_config.json', 'r') as infile:
     tests = json.load(infile)
 
+# python -m (python -m charm4py.interactive, python -m charmrun.start) imports
+# from the current directory first. In the source tree that is the source
+# package, which has no extension module unless charm4py is installed with
+# pip install -e: check before the first test fails on it.
+# the launcher runs with the interpreter running auto_test.py, which can differ
+# from the python3 on PATH that runs the tests
+if reconverse:
+    check = subprocess.run([sys.executable, '-c', 'import charmrun.start'],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           universal_newlines=True)
+    if check.returncode != 0:
+        print(check.stdout.rstrip())
+        print('\nERROR: ' + sys.executable + ' (running auto_test.py, and so the launcher\n'
+              'python -m charmrun.start) cannot import charmrun. Run auto_test.py with the\n'
+              'python of the environment where charm4py is installed.')
+        exit(1)
+
+for version, python in sorted(python_implementations):
+    check = subprocess.run([python, '-c', 'from charm4py import _ckdyn'],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           universal_newlines=True)
+    if check.returncode != 0:
+        print(check.stdout.rstrip())
+        print('\nERROR: ' + python + ' cannot import charm4py._ckdyn from ' + os.getcwd() + '.')
+        if os.path.isdir('charm4py'):
+            print('The charm4py directory of the source tree shadows the installed package\n'
+                  'here, which works only with an editable install (pip install -e). Run the\n'
+                  'tests from a copy outside the source tree:\n\n'
+                  '    D=$(mktemp -d)\n'
+                  '    cp -r auto_test.py test_config.json tests examples "$D"\n'
+                  '    cd "$D" && python auto_test.py\n')
+        exit(1)
+
+# a test whose "requires" lists a package that is not installed is skipped
+missing_packages = {}
+for test in tests:
+    for package in test.get('requires', []):
+        if package not in missing_packages:
+            missing_packages[package] = importlib.util.find_spec(package) is None
+if cmdline.require_all and any(missing_packages.values()):
+    print('ERROR (--require-all): missing packages that tests require: ' +
+          ', '.join(sorted(p for p, missing in missing_packages.items() if missing)))
+    exit(1)
+
+
+def skipReason(test):
+    condition = test.get('condition')
+    if condition == 'numbaInstalled' and not numbaInstalled:
+        return 'numba is not installed'
+    if condition == 'not numbaInstalled' and numbaInstalled:
+        return 'numba is installed'
+    if condition == 'deviceSupport' and not deviceSupport:
+        return 'cupy is not installed or this Charm++ build has no device support'
+    missing = [p for p in test.get('requires', []) if missing_packages[p]]
+    if missing:
+        return 'missing ' + ', '.join(missing)
+    return None
+
+
 num_tests = 0
+skipped = []
+failed = []
 durations = defaultdict(dict)
 for test in tests:
-    if 'condition' in test:
-        if test['condition'] == 'numbaInstalled' and not numbaInstalled:
-            continue
-        if test['condition'] == 'not numbaInstalled' and numbaInstalled:
-            continue
-        if test['condition'] == 'deviceSupport' and not deviceSupport:
-            continue
+    name = (test['path'] + ' ' + test.get('args', '')).rstrip()
+    reason = skipReason(test)
+    if reason is not None:
+        skipped.append((name, reason))
+        print('SKIPPING test ' + name + ': ' + reason)
+        continue
     if 'timeout_override' in test:
         TIMEOUT = test['timeout_override']
     else:
@@ -123,7 +197,9 @@ for test in tests:
                 rc = -1
             if rc != 0:
                 print("ERROR running test " + test['path'] + " with " + python)
-                exit(1)
+                if not cmdline.keep_going:
+                    exit(1)
+                failed.append(name)
             else:
                 elapsed = round(time.time() - startTime, 3)
                 durations[interface][test['path']].append(elapsed)
@@ -131,9 +207,20 @@ for test in tests:
                 num_tests += 1
 
 
-print("ALL TESTS (" + str(num_tests) + ") PASSED")
+if failed:
+    print(str(len(failed)) + " TESTS FAILED (" + str(num_tests) + " passed, " +
+          str(len(skipped)) + " skipped):")
+    for test in failed:
+        print("  " + test)
+else:
+    print("ALL TESTS (" + str(num_tests) + ") PASSED, " + str(len(skipped)) + " SKIPPED")
+for name, reason in skipped:
+    print("  skipped " + name + ": " + reason)
 print("Durations:")
 for interface in interfaces:
     print("\n---", interface, "---")
     for test, results in sorted(durations[interface].items()):
         print(test + ": " + str(results))
+
+if failed:
+    exit(1)
