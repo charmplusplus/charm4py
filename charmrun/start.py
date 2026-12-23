@@ -178,7 +178,22 @@ def _launch_reconverse(num_pes, args, grace, pmi_dir):
             os.killpg(group[0], signal.SIGKILL)
         return 1
 
+    # Ctrl-C is passed on as SIGINT, which a charm4py process handles (its handler
+    # runs even while the process waits for messages) by ending with SIGINT. For a job
+    # that does not end (a SIGINT handler of its own, a process stuck outside Python),
+    # a second Ctrl-C sends SIGTERM and a third SIGKILL; not in interactive mode,
+    # where Ctrl-C cancels the line being entered.
+    interactive = 'charm4py.interactive' in args
+    interrupts = [0]
+
     def forward(signum, frame):
+        if signum == signal.SIGINT:
+            interrupts[0] += 1
+            if not interactive and interrupts[0] > 1:
+                signum = signal.SIGTERM if interrupts[0] == 2 else signal.SIGKILL
+                # os.write: print in a signal handler can meet the loop's print
+                os.write(2, ('charmrun: interrupted again, sending %s to the job\n'
+                             % signal.Signals(signum).name).encode())
         try:
             os.killpg(group[0], signum)
         except OSError:
@@ -214,8 +229,9 @@ def _launch_reconverse(num_pes, args, grace, pmi_dir):
         if code != 0 and result == 0:
             result = code
             if procs:
-                print('charmrun: a process of the job exited with code %d; stopping the '
-                      'other %d' % (code, len(procs)), file=sys.stderr, flush=True)
+                if not interrupts[0]:   # else the user knows why
+                    print('charmrun: a process of the job exited with code %d; stopping '
+                          'the other %d' % (code, len(procs)), file=sys.stderr, flush=True)
                 try:
                     os.killpg(group[0], signal.SIGTERM)
                 except OSError:
