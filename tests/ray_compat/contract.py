@@ -1040,6 +1040,35 @@ def test_get_raises_the_first_error():
 
 
 @test
+def test_omp_num_threads_is_the_number_of_cpus():
+    """A worker's libraries (torch) use as many threads as its task or actor has
+    CPUs, at least 1, and not one per core, unless the user has set a number."""
+    name, own = 'OMP_NUM_THREADS', {'env_vars': {'OMP_NUM_THREADS': '5'}}
+    given = os.environ.get(name)
+    for cpus, expected in ((None, '1'), (0, '1'), (1, '1'), (2, '2')):
+        opts = {} if cpus is None else {'num_cpus': cpus}
+        actor = Probe.options(**opts).remote()
+        seen = ray.get([read_env.options(**opts).remote(name), actor.env.remote(name)], timeout=60)
+        ray.kill(actor)
+        check(seen == [given or expected] * 2, (cpus, seen))
+    check(ray.get(read_env.options(num_cpus=2, runtime_env=own).remote(name), timeout=60) == '5')
+    check(os.environ.get(name) == given, 'the driver keeps its own')
+
+
+@ray.remote
+def assigned_resources():
+    return ray.get_runtime_context().get_assigned_resources()
+
+
+@test
+def test_assigned_resources_of_a_task():
+    for cpus, expected in ((None, {'CPU': 1}), (0, {}), (2, {'CPU': 2})):
+        opts = {} if cpus is None else {'num_cpus': cpus}
+        seen = ray.get(assigned_resources.options(**opts).remote(), timeout=60)
+        check(seen == expected, (cpus, seen))
+
+
+@test
 def test_runtime_env_is_inherited():
     """A task or actor gets the runtime_env of the one that creates it, under its
     own (vLLM's workers get their engine's variables this way)."""

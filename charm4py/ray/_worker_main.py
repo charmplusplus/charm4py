@@ -311,10 +311,10 @@ def _run_tasks(channel, info, api):
         kind, rid, data = msg
         del msg
         # (locals of _task_step: an idle worker keeps no references alive)
-        _task_step(channel, api, rid, data)
+        _task_step(channel, info, api, rid, data)
 
 
-def _task_step(channel, api, rid, data):
+def _task_step(channel, info, api, rid, data):
     from charm4py.ray import _errors
     from charm4py.ray._serialization import resolve
     payload = _payload(channel, data, rid, 'the task function or its arguments')
@@ -325,6 +325,8 @@ def _task_step(channel, api, rid, data):
     api._set_context(ctx)
     api._job = ctx.job      # also for threads the task starts
     api._own_runtime_env = ctx.runtime_env
+    if info.get('own_omp_threads'):     # (else the user's value)
+        os.environ['OMP_NUM_THREADS'] = api._omp_num_threads(ctx.assigned_resources)
     _add_job_paths(ctx.job)
     name = task_name or (desc[2] if desc[0] == 'ref' else 'task')
     try:

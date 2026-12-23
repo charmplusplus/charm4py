@@ -298,8 +298,9 @@ class _RayWorker(Chare, _LinkOwner):
     def _running(self):
         return sum(1 for link in self.busy if link.blocking == 0)
 
-    def _acquire(self, env):
-        """A task worker whose environment has ``env`` (the job's env_vars)."""
+    def _acquire(self, env, resources):
+        """A task worker whose environment has ``env`` (the job's env_vars), for a
+        task with ``resources``."""
         env_key = tuple(sorted(env.items()))
         while True:
             for i in range(len(self.idle) - 1, -1, -1):
@@ -312,7 +313,9 @@ class _RayWorker(Chare, _LinkOwner):
                 if len(self.idle) >= self._limit():
                     # idle workers of other jobs' environments: retire the oldest
                     self.idle.pop(0).kill()
-                link = _Link(self, next(self.link_ids), 'tasks', env=env)
+                threads = _omp_threads(env, resources)
+                link = _Link(self, next(self.link_ids), 'tasks', env=dict(env, **threads),
+                             own_omp_threads=bool(threads))
                 link.env_key = env_key
                 self.links[link.id] = link
                 self.busy.add(link)
@@ -352,12 +355,12 @@ class _RayWorker(Chare, _LinkOwner):
 
     @coro
     def execute_task(self, fn_desc, args, kwargs, return_refs, name, pg_info, job,
-                     runtime_env):
+                     runtime_env, resources):
         ctx = api._ExecContext(
             task_id=api._new_task_id(), node_id=api._my_node()['NodeID'],
             pg_id=pg_info[0] if pg_info else None,
             pg_bundle_specs=pg_info[1] if pg_info else None, job=job,
-            runtime_env=runtime_env)
+            runtime_env=runtime_env, assigned_resources=resources)
         api._set_context(ctx)
         function_name = name or (fn_desc[2] if fn_desc[0] == 'ref' else 'task')
         if api._isolation == 'process':
@@ -397,7 +400,8 @@ class _RayWorker(Chare, _LinkOwner):
             fn_desc = by_value(resolve(fn_desc))
         # task workers are pooled by environment (the task's and its job's env_vars)
         env_vars = (ctx.runtime_env or {}).get('env_vars') or {}
-        link = self._acquire({k: str(v) for k, v in env_vars.items()})
+        link = self._acquire({k: str(v) for k, v in env_vars.items()},
+                             ctx.assigned_resources)
         try:
             return link.request('task', (
                 fn_desc, args, kwargs,
@@ -416,6 +420,15 @@ class _RayWorker(Chare, _LinkOwner):
             return 'error', _crash_error(function_name, e.code)
         except Exception as e:
             return 'error', _task_error(function_name, e)
+
+
+def _omp_threads(env, resources):
+    """OMP_NUM_THREADS for a new worker, as Ray sets it: the CPUs of its task or
+    actor, at least 1, unless the user has set it. Without it every worker's
+    libraries (torch) start one thread per core of the node."""
+    if 'OMP_NUM_THREADS' in env or 'OMP_NUM_THREADS' in os.environ:
+        return {}
+    return {'OMP_NUM_THREADS': api._omp_num_threads(resources)}
 
 
 def _exit_error(spec):
@@ -478,6 +491,7 @@ class _ActorHost(Chare, _LinkOwner):
                         os.environ.get('RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES'))
         if gpus and not noset:
             env['CUDA_VISIBLE_DEVICES'] = ','.join(gpus)
+        env.update(_omp_threads(env, self.spec['assigned_resources']))
         return env
 
     def _link_lost(self, link, code):

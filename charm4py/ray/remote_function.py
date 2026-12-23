@@ -82,7 +82,8 @@ class RemoteFunction(object):
             pg_info = (pg.id.hex(), pg.bundle_specs)
         api._workers[pe].execute_task(self._desc, args, kwargs, refs,
                                       options.get('name'), pg_info, api._current_job(),
-                                      api._merged_runtime_env(options.get('runtime_env')))
+                                      api._merged_runtime_env(options.get('runtime_env')),
+                                      _options.resource_request(options, default_cpus=1))
         return _returns(refs)
 
 

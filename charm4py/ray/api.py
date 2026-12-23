@@ -958,6 +958,10 @@ class _ExecContext(object):
         self.job = job
 
 
+def _omp_num_threads(resources):
+    return str(max(1, int((resources or {}).get('CPU') or 1)))
+
+
 def _inherit(options):
     """Options for a task or actor created in a worker process, before they go to
     the host, which does not know what the worker is running."""
