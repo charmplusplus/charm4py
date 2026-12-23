@@ -104,7 +104,7 @@ class Plan(object):
         self.start = start
         self.drop = drop
         self.later = later
-        self.delay = _number('CHARM4PY_RAY_READY_DELAY', 5.0)
+        self.delay = _number('CHARM4PY_RAY_READY_DELAY', 30.0)
         self.min_modules = _number('CHARM4PY_RAY_READY_MIN_MODULES', 200)
         self.kinds = collections.OrderedDict()   # kind -> record, least recent first
         self.declined = set()                    # kinds not worth it, or given up

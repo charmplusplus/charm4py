@@ -131,7 +131,8 @@ keeps N idle processes per kind of actor that have already imported it
   is listed.
 - **Placement prefers a PE with a ready process** of the actor's kind. Used
   processes are replaced once no actor was placed for
-  `CHARM4PY_RAY_READY_DELAY` seconds (5).
+  `CHARM4PY_RAY_READY_DELAY` seconds (30): importing the replacements earlier
+  slows the startup that used the processes (vLLM: by about 1 s).
 - Kinds that load fewer than `CHARM4PY_RAY_READY_MIN_MODULES` (200) modules get
   no pool, a node keeps at most 4 kinds, and a kind whose idle processes die 3
   times is given up.
