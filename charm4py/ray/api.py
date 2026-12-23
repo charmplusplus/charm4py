@@ -48,6 +48,9 @@ _client_kind = None   # 'driver', 'client' (connected), 'actor' or 'tasks'
 # actor a worker process runs: {'job_id', 'namespace', 'runtime_env'}. A running
 # task or actor carries its job in its _ExecContext.
 _job = None
+# in a worker process: the runtime_env of its task or actor, also for the threads it
+# starts (a running task's or actor's context has it too)
+_own_runtime_env = None
 _NO_JOB = {'job_id': '01000000', 'namespace': None, 'runtime_env': {}}
 
 ADDRESS_ENV = 'CHARM4PY_RAY_ADDRESS'
@@ -940,16 +943,26 @@ class _ExecContext(object):
         self.job = job
 
 
+def _inherit(options):
+    """Options for a task or actor created in a worker process, before they go to
+    the host, which does not know what the worker is running."""
+    merged = _merged_runtime_env(options.get('runtime_env'))
+    return options if merged is None else dict(options, runtime_env=dict(merged))
+
+
 def _merged_runtime_env(runtime_env):
-    """A task's or actor's runtime_env over its job's, as Ray merges them:
-    env_vars are combined (the task's or actor's win), other fields replaced."""
-    job_env = _current_job().get('runtime_env') or {}
-    if not job_env:
+    """The runtime_env of a new task or actor over that of the task or actor that
+    creates it, else its job's, as Ray merges them: env_vars are combined (the new
+    one's win), other fields replaced."""
+    ctx = _current_context()
+    parent = (ctx.runtime_env if ctx is not None else None) or _own_runtime_env or \
+        _current_job().get('runtime_env')
+    if not parent:
         return runtime_env
-    merged = dict(job_env)
+    merged = dict(parent)
     for key, value in (runtime_env or {}).items():
         if key == 'env_vars':
-            merged[key] = dict(job_env.get('env_vars') or {}, **(value or {}))
+            merged[key] = dict(parent.get('env_vars') or {}, **(value or {}))
         else:
             merged[key] = value
     return merged

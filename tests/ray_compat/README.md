@@ -33,13 +33,13 @@ last line of output is a JSON summary.
 The suite assumes one node with 4 CPUs and 2 GPUs, which it requests from
 `ray.init(num_cpus=4, num_gpus=2)` (GPUs are logical; no GPU is needed).
 
-## Status (2026-12-21, charm4py 2 on Charm++ recharm 56a99e1c0)
+## Status (2026-12-23, charm4py 2 on Charm++ recharm 56a99e1c0)
 
 | Backend | Result |
 |---|---|
-| Ray 2.56.1 | 62/62 |
-| charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8`, Apple M-series | 62/62 |
-| the same, `+p4`, Horizon (GB200, aarch64 Linux), before the elastic scaling test was added | 61/61 |
+| Ray 2.56.1 | 63/63 |
+| charm4py.ray (launcher, worker processes), `+p1` `+p2` `+p4` `+p8`, Apple M-series | 63/63 |
+| the same, `+p4`, Horizon (GB200, aarch64 Linux), before the last two tests were added | 61/61 |
 | charm4py.ray `--in-process`, `+p4` | fails the isolation tests, and driver threads and actor crashes take a PE down (by design) |
 
 ## How it works

@@ -990,6 +990,50 @@ def test_runtime_env_in_context():
 
 
 @ray.remote
+class CreatesOthers:
+    NAMES = ('CONTRACT_A', 'CONTRACT_B', 'CONTRACT_C')
+
+    def environments(self, in_thread=False):
+        """What an actor and a task created by this one see, without and with a
+        runtime_env of their own."""
+        if in_thread:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(1) as pool:
+                return pool.submit(self.environments).result()
+        own = {'env_vars': {'CONTRACT_B': 'child', 'CONTRACT_C': 'c'}}
+        actors = [Probe.remote(), Probe.options(runtime_env=own).remote()]
+        seen = [[ray.get(a.env.remote(n)) for n in self.NAMES] for a in actors]
+        for a in actors:
+            ray.kill(a)
+        seen.append(ray.get([read_env.remote(n) for n in self.NAMES]))
+        seen.append(ray.get([read_env.options(runtime_env=own).remote(n) for n in self.NAMES]))
+        return seen
+
+
+@ray.remote
+def creates_actor():
+    a = Probe.remote()
+    return ray.get(a.env.remote('CONTRACT_A'))
+
+
+@test
+def test_runtime_env_is_inherited():
+    """A task or actor gets the runtime_env of the one that creates it, under its
+    own (vLLM's workers get their engine's variables this way)."""
+    env = {'env_vars': {'CONTRACT_A': 'a', 'CONTRACT_B': 'b'}}
+    actor = CreatesOthers.options(runtime_env=env).remote()
+    expected = [['a', 'b', None], ['a', 'child', 'c']] * 2
+    seen = ray.get(actor.environments.remote(), timeout=60)
+    check(seen == expected, seen)
+    seen = ray.get(actor.environments.remote(in_thread=True), timeout=60)
+    check(seen == expected, seen)
+    ray.kill(actor)
+    check(ray.get(creates_actor.options(runtime_env=env).remote(), timeout=60) == 'a')
+    # and it does not reach what the driver creates
+    check(ray.get(creates_actor.remote(), timeout=60) is None)
+
+
+@ray.remote
 class StartsProcess:
     def ray_in_child(self):
         """Which ray a process started by this actor imports, and its sys.path."""

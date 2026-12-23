@@ -65,7 +65,8 @@ class RemoteFunction(object):
         api._ensure_initialized()
         if api._client is not None:
             args, kwargs = api._client_args(args, kwargs)
-            return api._client.call('_submit_task', self._spec(), args, kwargs, options)
+            return api._client.call('_submit_task', self._spec(), args, kwargs,
+                                    api._inherit(options))
         if self._desc is None:
             self._desc = describe(self._function, self)
         num_returns = options.get('num_returns', 1)

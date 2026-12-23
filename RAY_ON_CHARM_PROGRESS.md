@@ -85,7 +85,7 @@ Main files: `charm4py/ray/api.py`, `_hosts.py` (PE-side chares), `_control.py`,
 
 | Command (under `python -m charmrun.start +pN -m charm4py.ray.launch ...`) | Expect |
 |---|---|
-| `tests/ray_compat/contract.py` (also with plain `python`, real Ray) | 62/62 |
+| `tests/ray_compat/contract.py` (also with plain `python`, real Ray) | 63/63 |
 | `CHARM4PY_RAY_FAKE_NODES=3` ... `+p6` `tests/ray_compat/multinode.py` | 10/10 (Ray: `ray_oracle_cluster()`) |
 | `+p8` `tests/ray_compat/refcount_stress.py` | PASS, store ends empty |
 | `tests/ray_compat/engine_process.py fork` / `spawn` | PASS |
@@ -128,7 +128,7 @@ The Charm4py regression set (examples and `tests/`: futures, pool, channels,
 ### Set up on a new Linux machine
 
 Follow `tests/ray_compat/GPU_RUNBOOK.md` sections 0-2, then run the layer
-checks (contract 62/62 at `+p4`; multinode with fake nodes 10/10). On a GPU node
+checks (contract 63/63 at `+p4`; multinode with fake nodes 10/10). On a GPU node
 continue with section 3; expected numbers are in its results table. Keep the
 venv on a local disk: torch and vLLM import tens of thousands of files in every
 process (on Delta's Lustre this took minutes per process).
