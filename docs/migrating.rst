@@ -35,8 +35,9 @@ handled by Charm++ itself. What this gives a program:
 Installing and running
 ----------------------
 
-Install from a wheel (``pip install charm4py``), from source (``pip install
-.``, which fetches and builds Charm++ itself), or against a Charm++ tree you
+Install from a wheel (``pip install charm4py==2.0.0b1`` during the beta;
+``pip install charm4py`` gives 1.1), from source (``pip install .``, which
+fetches and builds Charm++ itself), or against a Charm++ tree you
 build yourself. :doc:`install` describes the three ways and the environment
 variables. Things that differ from 1.x:
 
