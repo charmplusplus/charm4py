@@ -102,9 +102,10 @@ def main(argv):
             rec = {}
             if ray_pool:
                 from ray_ready_workers import prestart_like_actors
-                prestart_like_actors(ray_pool, {
-                    'DPMoEEngineCoreActor': {'VLLM_ELASTIC_EP_SCALE_UP_LAUNCH': '1'},
-                    'RayWorkerProc': {}})
+                # (a new engine's worker inherits the engine's variables)
+                new = {'VLLM_ELASTIC_EP_SCALE_UP_LAUNCH': '1'}
+                prestart_like_actors(ray_pool, {'DPMoEEngineCoreActor': new,
+                                                'RayWorkerProc': new})
             time.sleep(float(os.environ.get('SETTLE') or 0))
             rec['up'], rec['up_stall'] = scale(test, server, SMALL, LARGE)
             answers = [ask(server, rank, model) for rank in range(LARGE)]
