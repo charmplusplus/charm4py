@@ -138,7 +138,8 @@ class ActorClass(object):
         api._ensure_initialized()
         if api._client is not None:
             args, kwargs = api._client_args(args, kwargs)
-            return api._client.call('_create_actor', self._spec(), args, kwargs, options)
+            return api._client.call('_create_actor', self._spec(), args, kwargs,
+                                    api._inherit(options))
         charm = api._charm()
         if self._desc is None:
             self._desc = describe(self._cls, self)

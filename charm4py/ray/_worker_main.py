@@ -217,6 +217,7 @@ def _payload(channel, data, rid, what):
 def _run_actor(channel, info, api):
     ctx = api._ExecContext(**info['context'])
     api._job = ctx.job
+    api._own_runtime_env = ctx.runtime_env
     _add_job_paths(ctx.job)
     class_name = info['class_name']
     instance = None
@@ -359,6 +360,7 @@ def _task_step(channel, api, rid, data):
     ctx = api._ExecContext(**context)
     api._set_context(ctx)
     api._job = ctx.job      # also for threads the task starts
+    api._own_runtime_env = ctx.runtime_env
     _add_job_paths(ctx.job)
     name = task_name or (desc[2] if desc[0] == 'ref' else 'task')
     try:
