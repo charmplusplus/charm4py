@@ -8,6 +8,8 @@ Options (before the script):
   --num-cpus N          resources of each node (physical host) when the
   --num-gpus N          runtime starts, like `ray start --num-cpus ...`;
   --resources JSON      ray.init(num_cpus=...) of the first job overrides them
+  --ready-workers N     keep N idle processes per node and kind of actor that have
+                        imported what the actor needs (see _ready.py; default 0)
 
 Every process installs ``charm4py.ray`` as the ``ray`` package (and each
 ``ray.*`` submodule that charm4py.ray provides), then starts Charm4py.
@@ -75,7 +77,8 @@ def _load_script(path, run_name):
 def _parse_options(args):
     """(options, rest of args): the launcher's options come before the script."""
     import json
-    options = {'in_process': False, 'num_cpus': None, 'num_gpus': None, 'resources': None}
+    options = {'in_process': False, 'num_cpus': None, 'num_gpus': None, 'resources': None,
+               'ready_workers': None}
     while args and args[0].startswith('--'):
         flag = args[0]
         if flag == '--in-process':
@@ -118,6 +121,8 @@ def _launch():
         # when it exits; the Charm4py processes keep serving it until then
         import signal
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if options['ready_workers'] is not None:
+        os.environ['CHARM4PY_RAY_READY_WORKERS'] = str(int(options['ready_workers']))
     from ._proc import SHIM_DIR
     os.environ['PYTHONPATH'] = os.pathsep.join(
         [SHIM_DIR] + [p for p in os.environ.get('PYTHONPATH', '').split(os.pathsep) if p])

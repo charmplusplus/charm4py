@@ -17,11 +17,14 @@ Each message is a header ``(kind, rid)`` and a payload (see _ipc.py):
                   construct   (class desc, args, kwargs)
                   call        (method, args, kwargs, task id, num_returns)
                   task        (function desc, args, kwargs, context, name, num_returns)
+                  become      info: a ready process gets its actor (see _ready.py)
                   api_reply   (ok, value)
   to the host     done        (status, value)   ok: [Opaque per return] | error: Opaque
                                                 exit: exit code
                   api         (name, args, kwargs, job)
                   release     [(object id, tokens)]   references this worker let go
+                  loaded      modules an actor worker had loaded before its constructor
+                              ran, or what a ready process imported (see _ready.py)
                   driver_exit code
 
 Arguments arrive resolved: a top-level ObjectRef argument becomes the stored
@@ -246,7 +249,10 @@ def _actor_step(channel, info, api, ctx, class_name, instance, kind, rid, data):
         name = class_name + '.__init__'
         try:
             args, kwargs = api._unwrap_args(args, kwargs)
-            instance = resolve(desc)(*args, **kwargs)
+            cls = resolve(desc)
+            if info.get('report_modules'):
+                channel.send('loaded', None, (list(sys.modules), info['modules_at_start']))
+            instance = cls(*args, **kwargs)
             channel.send('done', rid, ('ok', None))
         except api._DependencyFailed as e:
             _reply_error(channel, rid, api._creation_error(
@@ -292,6 +298,36 @@ def _actor_step(channel, info, api, ctx, class_name, instance, kind, rid, data):
     else:
         raise RuntimeError('unexpected message for an actor worker: ' + repr(kind))
     return instance, False
+
+
+def _become_ready(channel, info, api):
+    """In a ready process (see _ready.py): imports what an actor will need, then
+    waits for the actor. Returns False if the host is gone."""
+    import importlib
+    _add_job_paths({'sys_path': info['job_sys_path']})
+    names = [n for n in info['preload'] if n not in ('__main__', '__mp_main__')]
+    missing = 0
+    for name in names:
+        if name not in sys.modules:
+            try:
+                importlib.import_module(name)
+            except Exception:
+                # e.g. an entry that is not a module of its own, or one that another
+                # module makes; the actor will import it as it always did
+                missing += 1
+    channel.send('loaded', None, (len(names) - missing, missing))
+    msg = channel.work.get()
+    if msg is None:
+        return False
+    kind, _, data = msg
+    assert kind == 'become', kind
+    actor = channel.side.loads(data)
+    from charm4py.ray import _ready
+    _ready.given = True
+    os.environ.update(actor.pop('env'))
+    api.__dict__.update(actor.pop('globals'))
+    info.update(actor)
+    return True
 
 
 def _add_job_paths(job):
@@ -410,6 +446,9 @@ def _main():
         os.environ[api.ADDRESS_ENV] = api._address
     if info['kind'] != 'driver' and info.get('main_script'):
         _load_script(info['main_script'], '__mp_main__')
+    info['modules_at_start'] = len(sys.modules)
+    if info.get('preload') is not None and not _become_ready(channel, info, api):
+        return 0
     run = {'actor': _run_actor, 'tasks': _run_tasks, 'driver': _run_driver}[info['kind']]
     return run(channel, info, api)
 

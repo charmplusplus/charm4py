@@ -30,7 +30,7 @@ import collections
 import uuid
 
 from charm4py import Chare, coro
-from . import api
+from . import api, _ready
 from ._options import ACCELERATOR_KEYS
 from .actor import killed_message
 from .exceptions import ActorDiedError, RaySystemError
@@ -153,13 +153,29 @@ class _Control(Chare):
                 'actors': {},     # actor key -> (pe, request, ids, bundle key or None)
                 'bundles': {},    # (pg id, index) -> {'spec', 'avail', 'ids', 'all_ids'}
                 'removed_pgs': set(),
-                'watchers': set()}
+                'watchers': set(),
+                'ready': self._ready_plan(config)}
+
+    def _ready_plan(self, config):
+        """The plan of this node's ready processes, or None (see _ready.py)."""
+        want = _ready.wanted()
+        if not want:
+            return None
+        pes = list(config['pes'])
+        if len(pes) > 1 and 0 in pes:
+            pes.remove(0)    # PE 0 serves the driver
+        return _ready.Plan(
+            want, pes, lambda pe, *args: api._workers[pe].start_ready(*args),
+            lambda pe, kind: api._workers[pe].drop_ready(kind),
+            lambda secs, callback: api._charm().scheduleCallableAfter(callback, secs))
 
     def shutdown(self):
         """The runtime stops (broadcast): kill what is left, forget everything."""
         for rec in list(self.actors.values()):
             if rec['state'] == 'ALIVE':
                 self.actors_proxy[rec['meta']['key']].kill()
+        if self.node is not None and self.node['ready'] is not None:
+            self.node['ready'].close()
         self._reset()
 
     # ------------------------------------------------------------- names
@@ -190,7 +206,13 @@ class _Control(Chare):
 
     # ------------------------------------------------------------- node role
 
-    def _choose_pe(self, node):
+    def _choose_pe(self, node, spec):
+        plan = node['ready']
+        if plan is not None and api._isolation == 'process':
+            pe, report = plan.place(_ready.kind_of(spec), node['pe_load'])
+            spec['ready'] = (pe is not None, report)
+            if pe is not None:
+                return pe
         pes = list(node['config']['pes'])
         if len(pes) > 1 and 0 in pes:
             pes.remove(0)    # PE 0 serves the driver
@@ -218,13 +240,23 @@ class _Control(Chare):
                 node['watchers'].add(coordinator)
                 return None
             ids = _take(node['avail'], node['ids'], request)
-        pe = self._choose_pe(node)
-        node['pe_load'][pe] += 1
-        node['actors'][key] = (pe, dict(request), ids, bundle_key)
         spec = dict(spec, node_id=node['config']['node_id'],
                     accelerator_ids={k: [str(i) for i in v] for k, v in ids.items()})
+        pe = self._choose_pe(node, spec)
+        node['pe_load'][pe] += 1
+        node['actors'][key] = (pe, dict(request), ids, bundle_key)
         self.actors_proxy.ckInsert(key, args=[spec], onPE=pe)
         return (pe, ids)
+
+    def learn_ready(self, kind, modules, fresh):
+        """The first actor of a kind on this node reported its modules."""
+        if self.node is not None and self.node['ready'] is not None:
+            self.node['ready'].learn(kind, modules, fresh)
+
+    def ready_lost(self, kind, pe):
+        """An idle ready process of this node died."""
+        if self.node is not None and self.node['ready'] is not None:
+            self.node['ready'].lost(kind, pe)
 
     def release_actor(self, key):
         """An actor placed on this node ended: return its resources."""

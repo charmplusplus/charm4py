@@ -107,6 +107,8 @@ class _Link(object):
         self.kind = kind
         self.job = None               # the job a driver or client began (ray.init)
         self.env_key = None
+        self.ready_kind = None        # an idle ready process: its kind (see _ready.py)
+        self.on_loaded = None         # gets the modules the worker reports (_ready.py)
         self.side = _ipc.HostSide()
         self.replies = {}             # request id -> greenlet waiting for the reply
         self.rids = itertools.count()
@@ -201,6 +203,10 @@ class _Link(object):
         elif kind == 'release':
             if not isinstance(payload, Exception):
                 self.side.release(payload)
+        elif kind == 'loaded':
+            on_loaded, self.on_loaded = self.on_loaded, None
+            if on_loaded is not None and not isinstance(payload, Exception):
+                on_loaded(payload)
         elif kind == 'driver_exit':
             self.owner._driver_exit(payload)
 
@@ -287,6 +293,53 @@ class _RayWorker(Chare, _LinkOwner):
         """(objects, locations) in this PE's object store branch (for tests)."""
         return api.object_store[api._charm().myPe()].ckLocalBranch().num_objects()
 
+    # ready processes for actors (see _ready.py)
+
+    def start_ready(self, kind, modules, count):
+        """Starts idle processes that import ``modules``, for actors of a kind."""
+        from . import _ready
+        import time
+        if not api._initialized:
+            return   # the runtime stopped meanwhile
+        class_name, env, sys_path = kind
+        for _ in range(count):
+            link = _Link(self, next(self.link_ids), 'actor', env=dict(env),
+                         preload=modules, job_sys_path=list(sys_path))
+            link.ready_kind = kind
+            started = time.monotonic()
+            link.on_loaded = lambda report, pid=link.pid, t=started: _ready.log(
+                'process %d is ready for %s after %.1f s (%d modules, %d not importable)' % (
+                    pid, class_name, time.monotonic() - t, report[0], report[1]))
+            self.links[link.id] = link
+
+    def drop_ready(self, kind):
+        """Ends this PE's idle processes of a kind."""
+        for link in [l for l in self.links.values() if l.ready_kind == kind]:
+            del self.links[link.id]
+            link.kill()
+
+    def take_ready(self, kind, owner, env, **info):
+        """Gives one of this PE's idle processes of a kind to an actor's host, or
+        returns None. One that is still importing is fine: it is ahead of a new
+        process."""
+        found = None
+        for link in self.links.values():
+            # (an API call of the script it loaded must be served here first)
+            if link.ready_kind == kind and link.alive and not link.api_calls:
+                if link.on_loaded is None:
+                    found = link      # it has imported everything
+                    break
+                found = found or link
+        if found is None:
+            return None
+        del self.links[found.id]
+        found.ready_kind = found.on_loaded = None
+        found.owner, found.id = owner, 0
+        found.send('become', None, dict(info, env=env, globals=dict(
+            _shared_globals(), _client_pe=api._charm().myPe(),
+            _client_host=api._my_host(), _client_kind='actor')))
+        return found
+
     def _limit(self):
         """Task workers that may run at once on this PE: the node's CPUs shared
         among its task PEs. A worker blocked in ray.get or ray.wait does not
@@ -345,6 +398,11 @@ class _RayWorker(Chare, _LinkOwner):
 
     def _link_lost(self, link, code):
         self.links.pop(link.id, None)
+        if link.ready_kind is not None:
+            from ._control import node_pe
+            me = api._charm().myPe()
+            api._ctl[node_pe(api._my_node()['_host'])].ready_lost(link.ready_kind, me)
+            return
         self.busy.discard(link)
         if link in self.idle:
             self.idle.remove(link)
@@ -464,21 +522,37 @@ class _ActorHost(Chare, _LinkOwner):
         if spec.get('doa') is not None:
             self._die(spec['doa'], notify_control=False)
         elif api._isolation == 'process':
-            self.link = _Link(self, 0, 'actor', env=self._worker_env(),
-                              class_name=spec['class_name'],
-                              context={k: getattr(self.ctx, k)
-                                       for k in api._ExecContext.__slots__})
+            self.link = self._start_worker()
             self.links[0] = self.link
 
-    def _worker_env(self):
-        env_vars = (self.spec['runtime_env'] or {}).get('env_vars') or {}
-        env = {k: str(v) for k, v in env_vars.items()}
-        gpus = self.spec['accelerator_ids'].get('GPU')
-        noset = env.get('RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES',
-                        os.environ.get('RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES'))
-        if gpus and not noset:
-            env['CUDA_VISIBLE_DEVICES'] = ','.join(gpus)
-        return env
+    def _start_worker(self):
+        """The actor's worker process: a ready one, if its node's controller chose
+        this PE for one, else a new one."""
+        from . import _ready
+        env = _ready.worker_env(self.spec)
+        info = dict(class_name=self.spec['class_name'],
+                    context={k: getattr(self.ctx, k) for k in api._ExecContext.__slots__})
+        use_ready, report = self.spec.get('ready') or (False, False)
+        if use_ready:
+            kind = _ready.kind_of(self.spec)
+            me = api._charm().myPe()
+            link = api._workers[me].ckLocalBranch().take_ready(
+                kind, self, _ready.split_env(env)[1], **info)
+            if link is not None:
+                _ready.log('process %d becomes %s' % (link.pid, self.spec['class_name']))
+                return link
+        link = _Link(self, 0, 'actor', env=env, report_modules=report, **info)
+        if report:
+            link.on_loaded = self._learned
+        return link
+
+    def _learned(self, report):
+        # the worker's modules when the constructor was about to run
+        from . import _ready
+        from ._control import node_pe
+        modules, fresh = report
+        api._ctl[node_pe(api._my_node()['_host'])].learn_ready(
+            _ready.kind_of(self.spec), modules, fresh)
 
     def _link_lost(self, link, code):
         # the worker process died without being asked to
