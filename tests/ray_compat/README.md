@@ -109,6 +109,39 @@ runs unchanged on Ray (on 3 raylets on one machine):
         tests/ray_compat/multinode.py                                  # 10/10
     cd tests/ray_compat && python -c 'import multinode as m; m.ray_oracle_cluster()'
 
+### Ready worker processes
+
+Starting an actor's worker process takes about 0.1 s, but importing what the actor
+needs can take much longer (vLLM: 6 s, see the runbook). With
+`CHARM4PY_RAY_READY_WORKERS=N`, or the launcher's `--ready-workers N`, each node
+keeps N idle processes per kind of actor that have already imported it
+(`_ready.py`). It is off by default.
+
+- **Kinds are learned.** A kind is a class, the variables of its
+  `runtime_env` and the job's `sys.path`. The first actor of a kind starts as
+  usual, and its worker reports the modules it has loaded when the constructor is
+  about to run. Ready processes import the same modules in the same order. What
+  the actor imports later is left to it, because its code may prepare for such an
+  import.
+- **The environment is exact.** A ready process starts with the kind's
+  variables, so modules that read them while being imported see the right values.
+  `CHARM4PY_RAY_READY_LATE_ENV` names variables that are known to be read only
+  later; they are set when the process gets its actor. An actor with GPUs whose
+  `CUDA_VISIBLE_DEVICES` charm4py.ray sets does not use the pool unless that name
+  is listed.
+- **Placement prefers a PE with a ready process** of the actor's kind. Used
+  processes are replaced once no actor was placed for
+  `CHARM4PY_RAY_READY_DELAY` seconds (5).
+- Kinds that load fewer than `CHARM4PY_RAY_READY_MIN_MODULES` (200) modules get
+  no pool, a node keeps at most 4 kinds, and a kind whose idle processes die 3
+  times is given up.
+- Ready processes hold memory while they wait. `CHARM4PY_RAY_READY_VERBOSE=1`
+  prints when they are learned, ready and used.
+
+`ready_workers.py` tests the pool (11 tests). `contract.py` and `multinode.py`
+also pass with the pool on for every actor class; the file says how to run them
+that way.
+
 ## vLLM
 
 `vllm_generate.py` runs greedy generation through vLLM's `RayExecutorV2`

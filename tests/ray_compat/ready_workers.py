@@ -30,6 +30,14 @@ MODULES = {
     'ready_mod_b.py': 'import time\ntime.sleep(0.5)\nIMPORTED = time.time()\n',
     # imported by the constructor, after it prepared the environment for it
     'ready_mod_late.py': 'import os\nAT_IMPORT = os.environ.get("SET_BY_CTOR")\n',
+    # another class called Actor
+    'other_actors.py': '''
+class Actor:
+    def info(self):
+        import sys
+        from charm4py.ray import _ready
+        return _ready.given, 'ready_mod_a' in sys.modules
+''',
     'ready_actors.py': '''
 import os, sys, time
 import ready_mod_a, ready_mod_b, sndhdr_missing_ok
@@ -169,6 +177,15 @@ def test_other_environment_is_another_kind():
     assert not info(b)['ready']
     ray.kill(a)
     ray.kill(b)
+
+
+def test_same_class_name_is_another_kind():
+    import other_actors
+    learn({'KIND_VAR': 'name'})
+    a = ray.remote(other_actors.Actor).options(
+        runtime_env={'env_vars': {'KIND_VAR': 'name'}}).remote()
+    assert ray.get(a.info.remote(), timeout=60) == (False, False)
+    ray.kill(a)
 
 
 def test_late_variable():

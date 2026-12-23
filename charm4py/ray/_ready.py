@@ -6,7 +6,7 @@ Off by default. CHARM4PY_RAY_READY_WORKERS=N (or charm4py.ray.launch
 --ready-workers N) keeps N idle processes per node for each kind of actor seen on
 the node that is worth it.
 
-A kind is learned from the first actor of its kind: the class name, the
+A kind is learned from the first actor of its kind: the class, the
 environment its runtime_env asks for and the job's sys.path. That actor's worker
 reports the modules it had loaded when its constructor was about to run, that is
 after its class and arguments were deserialized and before any code of the actor
@@ -84,9 +84,9 @@ def split_env(env):
 
 
 def kind_of(spec):
-    """The kind of an actor: (class name, environment, sys.path of its job)."""
+    """The kind of an actor: (class, environment, sys.path of its job)."""
     start, _ = split_env(worker_env(spec))
-    return (spec['class_name'], tuple(sorted(start.items())),
+    return (spec['class_id'], tuple(sorted(start.items())),
             tuple((spec['job'] or {}).get('sys_path') or ()))
 
 

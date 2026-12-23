@@ -361,7 +361,8 @@ class _Control(Chare):
 
     def _spec(self, meta, pg_id=None, bundle_specs=None, doa=None):
         return {'key': meta['key'], 'actor_id': meta['actor_id'],
-                'class_name': meta['class_name'], 'name': meta['name'],
+                'class_name': meta['class_name'], 'class_id': meta['class_id'],
+                'name': meta['name'],
                 'runtime_env': meta['runtime_env'], 'job': meta['job'],
                 'accelerator_ids': {}, 'assigned_resources': dict(meta['request']),
                 'node_id': None, 'pg_id': pg_id, 'pg_bundle_specs': bundle_specs,

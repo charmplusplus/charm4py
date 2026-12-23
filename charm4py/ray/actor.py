@@ -152,6 +152,7 @@ class ActorClass(object):
         state = (key, self._class_name, self._method_meta, actor_id)
         meta = {
             'key': key, 'actor_id': actor_id, 'class_name': self._class_name,
+            'class_id': _class_id(self._desc, self._class_name),
             'name': name, 'namespace': namespace, 'handle_state': state,
             'get_if_exists': bool(options.get('get_if_exists')),
             'request': _options.resource_request(options, default_cpus=0),
@@ -195,6 +196,12 @@ class _ActorClassWithOptions(object):
 
     def bind(self, *args, **kwargs):
         raise NotImplementedError('Ray DAGs (.bind) are not supported by charm4py.ray')
+
+
+def _class_id(desc, name):
+    """Tells classes apart that have the same name: by module and qualified name,
+    or, for a class sent by value, by its contents."""
+    return desc[1] + '.' + desc[2] if desc[0] == 'ref' else name + ':' + desc[3]
 
 
 def _rebuild_actor_class(desc, options):
