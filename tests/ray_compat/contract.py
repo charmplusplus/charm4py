@@ -1016,6 +1016,29 @@ def creates_actor():
     return ray.get(a.env.remote('CONTRACT_A'))
 
 
+@ray.remote
+def sleep_then(seconds, error=False):
+    time.sleep(seconds)
+    if error:
+        raise ValueError('first')
+    return seconds
+
+
+@test
+def test_get_raises_the_first_error():
+    """ray.get of a list does not wait for the other objects once one is an
+    error (they may never come: vLLM's engines wait for the one that failed)."""
+    t0 = time.time()
+    slow = sleep_then.remote(4)
+    try:
+        ray.get([slow, sleep_then.remote(0.3, True)])
+        check(False, 'no error')
+    except ValueError as e:
+        check('first' in str(e))
+    check(time.time() - t0 < 3, 'raised after %.1f s' % (time.time() - t0))
+    check(ray.get(slow) == 4)
+
+
 @test
 def test_runtime_env_is_inherited():
     """A task or actor gets the runtime_env of the one that creates it, under its

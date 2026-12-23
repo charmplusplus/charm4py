@@ -506,11 +506,13 @@ def _store_error(ref, error):
 
 class _Waiter(object):
     """A coroutine blocked until ``needed`` of the objects in ``pending`` are local,
-    or until its timeout fires."""
+    or until its timeout fires; with ``stop_on_error``, also when one of them
+    turns out to be an error."""
 
-    __slots__ = ('gr', 'pending', 'needed', 'done')
+    __slots__ = ('gr', 'pending', 'needed', 'done', 'stop_on_error')
 
-    def __init__(self, ids, needed):
+    def __init__(self, ids, needed, stop_on_error=False):
+        self.stop_on_error = stop_on_error
         self.gr = getcurrent()
         self.pending = set(ids)
         self.needed = needed
@@ -521,7 +523,8 @@ class _Waiter(object):
             return
         self.pending.discard(obj_id)
         self.needed -= 1
-        if self.needed <= 0:
+        if self.needed <= 0 or (self.stop_on_error and isinstance(
+                _local_store().lookup_object(obj_id), _ErrorValue)):
             self._finish()
 
     def timed_out(self):
@@ -542,10 +545,15 @@ def _object_local(obj_id):
             w.object_local(obj_id)
 
 
-def _fetch(refs, needed, timeout):
+def _local_store():
+    return object_store[_charm().myPe()].ckLocalBranch()
+
+
+def _fetch(refs, needed, timeout, stop_on_error=False):
     """Requests every non-local object in ``refs`` (unique) and blocks the calling
     coroutine until at least ``needed`` of them are local or ``timeout`` seconds
-    pass (``None`` waits forever)."""
+    pass (``None`` waits forever), or, with ``stop_on_error``, until one of them
+    is an error."""
     charm = _charm()
     missing = []
     for ref in refs:
@@ -555,11 +563,13 @@ def _fetch(refs, needed, timeout):
     have = len(refs) - len(missing)
     if have >= needed or (timeout is not None and timeout <= 0):
         return
+    if stop_on_error and any(isinstance(_local_value(ref), _ErrorValue) for ref in refs):
+        return
     if charm.threadMgr.isMainThread():
         raise RuntimeError('ray.get() and ray.wait() must be called from the driver, a '
                            'remote function or an actor method, not from a non-coroutine '
                            'Charm4py entry method')
-    waiter = _Waiter(missing, needed - have)
+    waiter = _Waiter(missing, needed - have, stop_on_error)
     for obj_id in missing:
         _waiters.setdefault(obj_id, []).append(waiter)
     if timeout is not None:
@@ -611,11 +621,16 @@ def get(object_refs, *, timeout=None):
 
 
 def _get_stored(refs, timeout):
-    """The stored values (still wrapped) of ``refs``, fetching them first."""
+    """The stored values (still wrapped) of ``refs``, fetching them first. As soon
+    as one is an error, that one alone: ray.get() raises it without waiting for
+    the others, which may never come (they may wait for the one that failed)."""
     unique = list({ref.store_id: ref for ref in refs}.values())
-    _fetch(unique, len(unique), timeout)
+    _fetch(unique, len(unique), timeout, stop_on_error=True)
     stored = [_local_value(ref) for ref in refs]
     if any(value is None for value in stored):
+        for value in stored:
+            if isinstance(value, _ErrorValue):
+                return [value]
         raise exceptions.GetTimeoutError('Get timed out: some object(s) not ready.')
     return stored
 
