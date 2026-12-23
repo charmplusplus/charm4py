@@ -176,6 +176,60 @@ order; lower is better:
   agent between reconfigurations and disconnects from removed peers; whether it
   fixes this was not tried.
 
+### Where the time of scaling up goes, and a pool of ready workers
+
+Measured on TACC Horizon, one node with 4 GB200 GPUs, `+p4`, vLLM 0.35.0,
+DeepSeek-V2-Lite-Chat, 2 -> 4 engines (2026-12-23). A small tracer, loaded the same
+way on both backends, recorded process starts, imports and vLLM's startup steps;
+traced runs take as long as untraced ones. Mean seconds of 4 scale-ups without a
+pool (job 152219) and 6 with one (job 152380); lower is better:
+
+| Part (s) | charm4py.ray | Ray 2.56.1 | charm4py.ray + pool | Ray + pool |
+|---|---|---|---|---|
+| new engine: start the process, import vLLM | 6.6 | 7.2 | 0.1 | 0.2 |
+| then the same for its GPU worker | 5.9 | 6.1 | 0.0 | 0.0 |
+| GPU worker imports the rest | 1.5 | 1.8 | 1.5 | 0.8 |
+| join the process groups, set up the device | 5.4 | 5.2 | 5.4 | 5.2 |
+| load the weights | 3.3 | 3.2 | 3.2 | 3.1 |
+| finish the engine | 2.0 | 2.0 | 2.0 | 2.0 |
+| **new engines ready** | **24.7** | **25.4** | **12.1** | **11.3** |
+| vLLM switches to them | 15.2 | 14.3 | 14.0 | 14.2 |
+| **the whole scaling request** | **39.9** | **39.7** | **26.2** | **25.5** |
+
+- **Imports, one after the other, are a third of the time.** The process itself
+  starts in 0.02 s. What each backend adds before the imports is small here: 0.12 s
+  for charm4py.ray, 0.55 s for Ray (about 2 s on Stampede3's CPUs, which is why
+  charm4py.ray was well ahead in the model-free benchmark there).
+- **The pool** (README, "Ready worker processes") removes them:
+
+  ```bash
+  export CHARM4PY_RAY_READY_WORKERS=2       # engines, and GPU workers, added at once per node
+  export CHARM4PY_RAY_READY_LATE_ENV=VLLM_ELASTIC_EP_SCALE_UP_LAUNCH   # read only at run time
+  ```
+
+  The second variable lets the first scale-up use processes learned from the
+  server's first engines. A ready engine process holds about 1 GB of main memory
+  and no GPU memory.
+- **It is not an advantage over Ray.** Ray can be given the same with two features
+  it does not document, the raylet request `PrestartWorkers` and
+  `RAY_preload_python_modules` (`ray_ready_workers.py`, `RAY_POOL=2`). The
+  runtime_env must match exactly, including what a new engine's worker inherits
+  from the engine.
+- Ray's one preload list gives its GPU workers the engine's modules too, which
+  saves them 0.8 s of later imports. With equal lists
+  (`CHARM4PY_RAY_READY_PRELOAD=vllm.v1.engine.core`) new engines are ready after
+  11.5 s on charm4py.ray and 11.3 s on Ray; with `vllm.v1.worker.gpu_worker` as well,
+  after 11.1 and 10.6 s.
+- **Open:** in 3 of 8 traced charm4py.ray servers, vLLM's switch took 1 to 2.5 s
+  longer than the usual 14 s; in none of 6 on Ray. The two cases with extra modules
+  include two of these servers, so their whole requests average 26.2 and 26.4 s
+  (Ray: 25.5 and 24.8 s). The cause is not known.
+- The pool must not hold everything a worker ever imports: that initializes CUDA.
+  Nor would forking one warm process work: vLLM's imports start about 190 threads,
+  and a fork after CUDA was initialized fails.
+- Every run passed, and every engine gave the same text after every step. How long
+  requests are turned away (about 11 s) does not change.
+
 ## 4. Multi-node
 
 `charmrun.start` launches through `lcrun`, which is single-node. Across nodes,

@@ -85,7 +85,8 @@ Main files: `charm4py/ray/api.py`, `_hosts.py` (PE-side chares), `_control.py`,
 
 | Command (under `python -m charmrun.start +pN -m charm4py.ray.launch ...`) | Expect |
 |---|---|
-| `tests/ray_compat/contract.py` (also with plain `python`, real Ray) | 62/62 |
+| `tests/ray_compat/contract.py` (also with plain `python`, real Ray) | 63/63 |
+| `tests/ray_compat/ready_workers.py` (charm4py.ray only) | 11 of 11 tests |
 | `CHARM4PY_RAY_FAKE_NODES=3` ... `+p6` `tests/ray_compat/multinode.py` | 10/10 (Ray: `ray_oracle_cluster()`) |
 | `+p8` `tests/ray_compat/refcount_stress.py` | PASS, store ends empty |
 | `tests/ray_compat/engine_process.py fork` / `spawn` | PASS |
@@ -128,7 +129,7 @@ The Charm4py regression set (examples and `tests/`: futures, pool, channels,
 ### Set up on a new Linux machine
 
 Follow `tests/ray_compat/GPU_RUNBOOK.md` sections 0-2, then run the layer
-checks (contract 62/62 at `+p4`; multinode with fake nodes 10/10). On a GPU node
+checks (contract 63/63 at `+p4`; multinode with fake nodes 10/10). On a GPU node
 continue with section 3; expected numbers are in its results table. Keep the
 venv on a local disk: torch and vLLM import tens of thousands of files in every
 process (on Delta's Lustre this took minutes per process).
@@ -381,6 +382,19 @@ Also on Stampede3:
 - **Stalls that look like hangs** on a first launch were cold reads of the venv
   from `$WORK` (a PE blocked in `read()` inside `site`); staging the venv to
   `/tmp` removes them.
+
+### Startup of real vLLM, and ready worker processes (2026-12-23)
+
+Tracing vLLM's elastic scale-up on Horizon showed that charm4py.ray's faster
+process start (H1 above) is worth less than 1 s of its 40 s there: nearly all of
+the startup is importing vLLM, first in the new engine, then in its GPU worker. A
+pool of processes that have imported it (off by default) brings the 40 s to 26 s.
+Real Ray, given the same kind of pool, needs 25.5 s, so this is a gain over how Ray
+works by default and not an advantage over it (runbook, "Where the time of scaling
+up goes"). Startup at 64 nodes with real vLLM has not been measured.
+
+The comparison also showed that a task or actor did not inherit the runtime_env of
+the one that created it, as it does in Ray; fixed, with a contract test.
 
 ## Next steps
 
