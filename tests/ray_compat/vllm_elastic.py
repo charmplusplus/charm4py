@@ -6,6 +6,11 @@ engines, on one node with 4 GPUs.
     python -m charmrun.start +p4 -m charm4py.ray.launch .../vllm_elastic.py [CYCLES]
     python .../vllm_elastic.py [CYCLES]             # real Ray, which vLLM starts itself
 
+SETTLE=seconds waits before every scale-up, so that a pool of ready worker processes
+is full: charm4py.ray's (CHARM4PY_RAY_READY_WORKERS=2 and
+CHARM4PY_RAY_READY_LATE_ENV=VLLM_ELASTIC_EP_SCALE_UP_LAUNCH), or with RAY_POOL=2 the
+counterpart for Ray (see ray_ready_workers.py).
+
 Model, server options, scaling request and traffic are those of vLLM's
 tests/distributed/test_elastic_ep.py; that test scales up and down once per
 server, this program CYCLES times. After each step every engine must answer a
@@ -90,8 +95,17 @@ def main(argv):
         reference = ask(server, 0, model)
         print('startup %.1f s, GPU memory %s MiB, answer %r' % (startup, gpu_memory(), reference),
               flush=True)
+        ray_pool = int(os.environ.get('RAY_POOL') or 0)
+        if ray_pool:
+            ray.init(address='auto', log_to_driver=False)
         for i in range(cycles):
             rec = {}
+            if ray_pool:
+                from ray_ready_workers import prestart_like_actors
+                prestart_like_actors(ray_pool, {
+                    'DPMoEEngineCoreActor': {'VLLM_ELASTIC_EP_SCALE_UP_LAUNCH': '1'},
+                    'RayWorkerProc': {}})
+            time.sleep(float(os.environ.get('SETTLE') or 0))
             rec['up'], rec['up_stall'] = scale(test, server, SMALL, LARGE)
             answers = [ask(server, rank, model) for rank in range(LARGE)]
             used = gpu_memory()
