@@ -293,6 +293,52 @@ created inside an actor to land on its parent's node, which charm4py.ray does
 but Ray did not here (it passed on the single-machine Ray cluster), so the test
 asserts more locality than Ray guarantees.
 
+### Startup of a vLLM server on 1 to 64 nodes
+
+`vllm_startup.py` starts `vllm serve` with one engine per GPU on all nodes
+(`--data-parallel-backend ray`), waits until it is healthy, sends every engine a
+request and stops it, `--rounds` times. The same program runs on both backends:
+
+```bash
+export VLLM_HAS_FLASHINFER_CUBIN=1 TRITON_CACHE_DIR=<node-local> VLLM_CONFIG_ROOT=<node-local>
+A=(--rounds 3 --nodes 64 --serve-args='--enforce-eager --max-model-len 256')
+srun --mpi=pmi2 --unbuffered --kill-on-bad-exit=1 --cpu-bind=none -N 64 --ntasks-per-node=4 \
+    python -m charm4py.ray.launch tests/ray_compat/vllm_startup.py "${A[@]}" +pe 256
+RAY_ADDRESS=$H:6379 python tests/ray_compat/vllm_startup.py "${A[@]}"      # on a Ray cluster
+```
+
+Results on Horizon (4 GB200 GPUs per node, vLLM 0.35.0, Ray 2.56.1), 2026-12-23:
+seconds from the start of `vllm serve` until it is healthy (lower is better),
+mean of 4 starts, 6 on 64 nodes. The cluster was already up (that takes 1.1-2.0 s
+on charm4py.ray and 5.3-5.9 s on Ray).
+
+| nodes (engines) | opt-125m: charm4py.ray (s) | opt-125m: Ray (s) | DeepSeek-V2-Lite: charm4py.ray (s) | DeepSeek-V2-Lite: Ray (s) |
+|---|---|---|---|---|
+| 1 (4) * | 36.6 | 38.3 | 63.4 | 63.9 |
+| 4 (16) * | 36.2 | 38.3 | 70.6 | 70.0 |
+| 8 (32) * | 36.3 | 38.0 | 72.6 | 75.0 |
+| 16 (64) * | 37.3 | 39.9 | 79.6 | 81.7 |
+| 32 (128) | 35.6 | 41.3 | 91.3 | 98.0 |
+| 64 (256) | 36.0 | 46.8 | - | - |
+
+\* Before `OMP_NUM_THREADS` was set for workers. On 4 nodes that takes
+DeepSeek-V2-Lite from 69.1 to 66.5 s in one job (Ray 69.9 s) and does not change
+opt-125m.
+
+- The difference is the time to start all engine processes: 0.2, 0.7, 1.3, 2.8,
+  5.7 and 11.0 s on Ray on 1, 4, 8, 16, 32 and 64 nodes, at most 0.7 s on
+  charm4py.ray. The rest is vLLM's own work, and each phase of it is equal
+  within 2 s.
+- **Set `VLLM_HAS_FLASHINFER_CUBIN=1`** when FlashInfer's kernels are cached.
+  Without it every worker asks NVIDIA's server for them at each start, and one
+  whose request times out (about 0.6% of them on 32 and 64 nodes, on both
+  backends) uses another attention kernel and compiles for 30 s, while the
+  whole server waits.
+- `TRITON_CACHE_DIR` and `VLLM_CONFIG_ROOT` default to the home directory: many
+  workers at once got "Stale file handle" there.
+- DeepSeek-V2-Lite cannot run on 256 engines: vLLM divides its expert width
+  (1408) by their number.
+
 ## What is measured where
 
 - Correctness: text identical to mp and to Ray; vLLM's executor tests.
