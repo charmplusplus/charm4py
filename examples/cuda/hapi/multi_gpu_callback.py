@@ -43,8 +43,12 @@ def main(args):
     print("Future 0 id: ", future0.fid)
     print("Future 1 id: ", future1.fid)
     futures = [future0, future1]
-    charm.hapiAddCudaCallback(stream0.cuda_stream, future0)
-    charm.hapiAddCudaCallback(stream1.cuda_stream, future1)
+    # a callback is added with its stream's device as the thread's current
+    # CUDA device (Charm++ 9.0.0-beta2 and later abort otherwise)
+    with torch.cuda.device(0):
+        charm.hapiAddCudaCallback(stream0.cuda_stream, future0)
+    with torch.cuda.device(1):
+        charm.hapiAddCudaCallback(stream1.cuda_stream, future1)
 
     for fut_object in charm.iwait(futures):
         print('One device kernel complete, id: ', fut_object.fid)

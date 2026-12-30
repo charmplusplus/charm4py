@@ -197,6 +197,13 @@ integer: ``cupy.cuda.Stream.ptr``, ``numba`` ``stream.handle.value``,
 set to ``None`` on the PE that made the call. Quiescence detection treats the
 pending callback as outstanding work.
 
+The stream's device must be the calling thread's current CUDA device when the
+callback is added. This matters only in a process that uses more than one GPU:
+there, make the stream's device current around the call (for example ``with
+torch.cuda.device(1):`` or ``with cupy.cuda.Device(1):``). Otherwise Charm++
+aborts with "hapiAddCallback: the event record on the stream failed"; before
+Charm++ 9.0.0-beta2 such a callback could report completion at once.
+
 Building with GPU support
 -------------------------
 
