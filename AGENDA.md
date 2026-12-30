@@ -1,176 +1,139 @@
 # Charm4py project agenda
 
-Drafted 2026-11-06 from the repository state (main at e97b12f), the open
-PRs and issues, the Ritvik and Aditya 1-on-1 notes, and the appSpector
-repository. Untracked file; move items to GitHub issues or the 1-on-1 docs
-as they are assigned.
+Rewritten 2026-12-22 for the 2.0 line. The 2026-11-06 version (Release 1.2,
+the 2021-2024 pull request backlog, a GPU plan based on the Charm++ Ext API)
+was overtaken when the thin binding merged as charm4py 2.0 (#316) and
+2.0.0b1 was released on 2026-11-25. Move items to GitHub issues as they are
+assigned; delete an item here when its issue or pull request closes.
 
-## 1. Merge queue (this week)
+State on 2026-12-22: main is b9df628, pinned to Charm++ recharm d045c9153.
+2.0.0b1 is on PyPI and was built against Charm++ v9.0.0-beta1. Charm++
+v9.0.0-beta2 was tagged on 2026-12-22; its release candidate is expected
+about 2027-01-04 and 9.0.0 a few days later.
 
-Four PRs by Advait, all CI-green on classic and Reconverse. Suggested order:
+## 1. Merge queue
 
-1. #313 GCC 14 build fix (Ritvik rewrote it, Advait verified on Delta).
-   Follow-up in the charm repo: declare `LBTurnInstrumentOn/Off` and
-   `CkExtContributeTo{Chare,Group,Array,Section}` in `charm.h` so charm4py
-   can drop its private prototypes.
-2. #310 liveViz repair (Ritvik's seven points addressed in 6da4d62).
-   Follow-up issue: carry the request in the deposit (C++ liveViz's
-   `hdr->req`) instead of matching replies to requests by queue position.
-3. #311 appspector load data. Needs a docs page (`docs/*.rst`) before or
-   right after merge; decide the module name (tool-neutral vs appspector).
-4. #312 steer. Decide whether `eval` ships at all, or only behind
-   `allow_eval` as proposed. Add the unit test to CI.
+| PR | Author | What | State |
+|---|---|---|---|
+| #335 | Ritvik | pooled worker greenlet kept its first task's arguments | approved |
+| #331 | Advait | `charmrun.start`: options before the program, `++interactive`, usage | in review |
+| #332 | Advait | Ctrl-C stops a job that waits for messages | in review; touches the binding |
+| #333 | Advait | `auto_test.py` skips tests whose packages are missing (#266) | in review |
+| #334 | Advait | docs: pin `charm4py==2.0.0b1`, beta note in the README | in review |
 
-Cross-cutting: adopt one test convention for the three new modules.
-Proposal: unittest files `tests/*/test_*_unit.py` run by one CI step
-(`python -m unittest discover`), runtime programs via `test_config.json`.
+#331, #332 and #333 each add an entry to `test_config.json`, and #331 and
+#332 both edit `charmrun/start.py` in different functions; merge them one at
+a time and let CI run on the rebased branch.
 
-## 2. Stale PRs and issues (housekeeping, one sitting)
+## 2. Releases
 
-- 11 open PRs from 2021-2024 (#208 GPU-aware communication, 2308 lines,
-  draft; #235 concurrent.futures Executor; #221 nightly benchmarks; #224
-  ckDestroy/ckLocalBranch; #223 cProfile; #230, #279, #216, #217, #212,
-  #213). Each: close with a note, or assign a reviewer and a deadline.
-  #279 (futures bug + pool PE check, Ritvik, 2024) looks mergeable.
-- 25 open issues, most from 2018-2021. Triage into: still true on
-  main (e.g. #266 import from project root, #263/#184 pool needs >1 PE,
-  #238 ckLocal equivalent), feature wishes (#36 Jupyter, #19 MPI interop,
-  #177 C++ interop), and obsolete (#219 Catalina, #179 Windows wheels).
-- #270 meson-python migration: decide yes/no; setup.py currently derives
-  the version from `git describe`, which breaks sdists.
+**2.0.0b2.** Conditions:
 
-## 3. Release 1.2
+1. The five pull requests above are merged.
+2. The Charm++ pin moves to the tag `v9.0.0-beta2`. Changes in beta2 that
+   can reach the binding: checkpoints written by beta1 or earlier do not
+   restart (charm #4336, #4449), zero-copy post rules (#4483, #4499, #4508),
+   restart fixes (#4475). Check the binding's zero-copy receive path and
+   `tests/thin/checkpoint_restart.py` against them.
+3. The test suite passes on macOS at 1 and 2 processes, and the Delta GPU
+   gate passes (reference: job 24721643, 172 tests).
+4. The version string in README.rst, docs/install.rst and docs/migrating.rst
+   is bumped (#334 puts `2.0.0b1` in all three), and CHANGES.rst and
+   docs/release-notes.rst say that beta1 checkpoints do not restart.
 
-v1.1 (PyPI, 2025) predates: Reconverse support (#307, #308), CCS (#289),
-liveViz (#298, #310), Projections support (#290), HAPI callbacks (#282,
-#303), Python 3.14 fix (#306), mini-apps (LeanMD, MiniWeather), Ray
-mandelbrot. Items:
+**Charm++ 9.0.0 release candidate.** When the candidate is tagged, pin to it
+and run the Delta GPU gate before Charm++ 9.0.0 is tagged, so that a defect
+that only charm4py shows can still be fixed in 9.0.0.
 
-- `build_wheels.yml` still pins Python 3.8 and macos-13; align with the
-  CI matrix (3.10/3.12/3.14, macos-14/15/26, ubuntu).
-- Decide which runtime the wheels embed: classic (today) or Reconverse,
-  or both triplets. Reconverse wheels need LCI and libfabric bundled.
-- CHANGES.rst entry, tag, PyPI upload; docs rebuild (readthedocs?).
-- Default runtime in docs/install.rst: when does Reconverse become the
-  default for charm4py users?
+**2.0.0.** Conditions:
 
-## 4. Live tools line (Advait)
+1. Charm++ 9.0.0 is tagged and charm4py is pinned to that tag.
+2. #327 (checkpoint restart epoch) is fixed, or deferred in writing in
+   CHANGES.rst as a known limitation, as it is now.
+3. The README beta note and the pinned install commands are removed (#334
+   marks the note for removal).
+4. Wheels for CPython 3.11 to 3.14 on Linux x86_64, Linux arm64 and macOS
+   arm64 install and run `hello_world` at `+p1` and `+p2` in clean
+   environments.
+5. The announcement to users goes out with the Charm++ 9.0 one or right
+   after it.
 
-- appSpector: viewer + ccsio (pure-Python CCS client). Open items from
-  its ONBOARDING: per-PE view refinements, side-by-side layout,
-  Reconverse `++server-auth` hex-key fix, Frontier/cloud transport.
-- Where should ccsio live long term: appSpector, charm4py, or replace
-  charmplusplus/PyCCS?
-- Steering semantics beyond PE 0 functions: broadcast helpers, parameter
-  registry, checkpoint trigger.
-- Projections (#290) and appspector loads: one trace source or two?
+**1.x.** Branch `1.x` has its own CI workflow (#325). No 1.2 release is
+planned; fixes go there only on request.
 
-## 5. Runtime and performance line (Ritvik, Aditya)
+## 3. Open defects and small features
 
-- Ray API on Charm4py: Ritvik's measurements show faster actor start and
-  failure recovery than Ray; needs GPU scaling runs and shrink-expand.
-  Decide whether this is a paper target (SC27) or maintenance only.
-- Issue #309 GPU direct (device-to-device) messaging over LCI; Aditya's
-  "portable d2d API" and charmnumeric slicing depend on it. Relation to
-  the stale #208 GPU-aware communication PR.
-- Async LB and the Channel API results (Aditya, Oct 29 notes): which
-  parts land in charm4py vs charmnumeric/charmtyles?
-- Local message optimization (#215, #225, #226): still disabled since
-  v1.1; decide whether to fix or remove the code.
-- Reconverse-specific gaps: AMPI-style migration across processes on
-  macOS is blocked by ASLR (not charm4py-specific, but affects tests).
+- #327: checkpoint tag can match a stale `_checkpoint_written` after a
+  restart (about 1 in 254 per restart that checkpoints at once). Fix: a
+  restart epoch saved in the checkpoint.
+- #315: liveViz should carry the request in `LiveViz.deposit(request=)`, as
+  C++ liveViz does, instead of matching replies by queue position.
+- Section delete: there is no API to delete a section; it lives until the
+  program exits (listed under known limitations in CHANGES.rst).
+- Interactive shell at a real terminal through `charmrun.start` gets no
+  input: the job's process group is not the terminal's foreground group
+  (described in #331 and #332; not fixed by them).
+- macOS CI runners spend about 35 s per job in the CPU topology step (the
+  host name lookup); every test pays it. Find the cause or pass
+  `+skip_cpu_topology` from `auto_test.py` on those runners.
+- Load balancing: charm #4386 (`CkDynSetObjLoad` after an element joined a
+  step replaces the load that step reads, under `+LBAsync`) and draft charm
+  #4609 (sync for migratable objects that do not call AtSync) both apply,
+  because `useAtSync` defaults to False and can differ per element.
+- Old issues from 1.x (#19 to #270): triage in one sitting. Close those that
+  2.0 made moot (the local message optimization issues #215, #225, #226;
+  install failures on old systems #219, #234, #179); keep the feature
+  requests that still apply (#36 Jupyter, #177 interoperation with C++
+  Charm++, #262 Ray `is_initialized`, #172 Zenodo DOI).
 
-## 5a. GPU support: what Charm++ (recharm) now has and what charm4py can use
+## 4. GPU line
 
-Surveyed 2026-11-06 against recharm `a49a5ef0c`. charm4py today exposes one
-GPU call, `charm.hapiAddCudaCallback(stream, future)` (a HAPI stream
-callback that sets a future), and needs libcharm built with the `cuda`
-build option. Kernels, arrays and streams come from torch, numba or CuPy.
+2.0 has device-to-device messaging on Reconverse over LCI: device arrays as
+entry-method arguments and persistent device buffers (docs/gpus.rst,
+docs/design/SPEC-7-device.md, `tests/thin/device.py`,
+`tests/thin/device_persistent.py`, the Jacobi3D and ping-pong examples from
+#319).
 
-**GPU-resident data per chare.** Works now, with no runtime support
-needed: a chare keeps torch/CuPy/numba device arrays as attributes, they
-stay on the device across entry methods, and a kernel per entry method
-plus the HAPI future gives asynchronous completion. Two gaps: (a) a device
-array passed as an entry-method argument is pickled, so it crosses the
-host; (b) migration pickles the chare, so device state also crosses the
-host and the `+balancer` decision does not know its device footprint.
-Charm++ itself now has a device region in the migration stream
-(`PUP::DEVICE` buffers, 256-byte aligned, `setGPUPupSize`), but charm4py's
-pickle-based pup never uses it. Aditya's `gpu-pup` branch (2025-07, 15
-files) predates this and is not merged.
+- #309 (device to device communication) predates this. Check what it asked
+  for against what 2.0 has, then close it or restate what is missing.
+- Run the Delta GPU gate on a schedule (weekly, and on every pin bump)
+  instead of by hand; post the result where a failure is seen.
+- GPU-aware load balancing from Python (`+balancer GreedyRefineCentralGPULB`
+  with `useAtSync=True`): one verified example and a docs paragraph. Open
+  point: a kernel launched after a coroutine resumes may be charged to the
+  wrong object.
+- Device state in migration: device arrays held by a chare are pickled
+  through the host today. Use the device region of the migration stream and
+  report the device footprint to the balancer.
+- HIP builds (Charm++ defines `CMK_GPU` for HIP since charm #4395): untested
+  from charm4py.
+- Wheels carry no CUDA. Decide: a `cuda` wheel variant, or source builds as
+  the documented path (as now).
 
-**Device-to-device messaging.** Merged on recharm and documented in the
-manual ("Direct GPU Messaging"): `nocopydevice` parameters in the .ci,
-`CkDeviceBuffer(ptr, size, cb, stream)` on the sender, a post entry method
-on the receiver that supplies the destination device pointer
-(`CkDeviceBufferPost`), `CkDevicePersistent` get/put for repeated
-exchanges, `CkDeviceMalloc` for registered pool memory; on reconverse the
-transfer is an LCI device RDMA get, also across nodes (reconverse #315,
-pin bumped 2026-11-03). None of it is reachable from charm4py: charm4py
-has no .ci and its Ext send/recv functions carry only host byte buffers
-plus the host "dcopy" section. Reaching it needs new Ext entry points in
-charm (send with device pointers and sizes, a receive callback that lets
-Python post destination buffers, then the regular delivery) and the
-charm4py side (a `Channel.send/recv` or entry-method argument form that
-accepts device arrays via `__cuda_array_interface__`). Zane's 2021 PR
-charm4py#208 plus the charm branch `charm4py_gpudirect` (Ritvik merged
-main into it 2025-07; `CkArrayExtSendWithDeviceData`, `CkGetGPUDirectData`,
-`registerArrayMsgGPUDirectRecvExtCallback`) did exactly this for the old
-UCX path, so the Python API design exists; the C++ side has to be redone
-on the new `CkDeviceBuffer`/`CkRdmaDeviceIssueRgets` code. That is issue
-charm4py#309. Open design choice: expose it only through channels (as #208
-did), or also as `nocopydevice`-style entry-method arguments.
+## 5. Later design work
 
-**GPU-aware load balancing.** `GreedyRefineCentralGPULB` (Aditya, charm
-#3968, merged 2026-09-13) is on recharm: CUPTI measures kernel time per
-object by stamping every entry method via `CkCallstackPush/Pop`, the
-balancer places objects across GPU groups by GPU time and within a group by
-CPU time. CUPTI is detected automatically in a `cuda` build
-(`HAPI_CUPTI_LB`). charm4py array elements are ordinary `CkMigratable`
-objects (`ArrayElemExt`) whose Ext entry methods go through `ckInvokeEntry`
-and the callstack, so kernels launched from Python inside an entry method
-are attributed to the right chare with no charm4py change; `+balancer
-GreedyRefineCentralGPULB` on the command line plus `useAtSync=True` and
-`self.AtSync()` should just work, and libcharm links the LB modules.
-Untested: a kernel launched after a coroutine resumes (the resume runs
-inside the resuming message's callstack, so it may be charged to the wrong
-object), and the device-footprint input (`gpuPupSize`), which charm4py
-never sets. Aditya's `gpu-shrinkexpand` branch (2025-08, 68 files, 91
-commits behind) is separate and not merged.
+- Migratable coroutines (docs/design/SPEC-7-coro.md): `async def` entry
+  methods with `@coro(migratable=True)`. Specified, not started.
+- More than one PE per process (the GIL and the runtime's PE threads;
+  free-threaded CPython 3.13+). Today the binding requires one PE per
+  process.
+- Ray API on charm4py: decide whether it is a paper target or maintenance.
+- Live tools (Advait): appSpector and its CCS client, steering beyond PE 0
+  (docs/steer.rst covers what exists), Projections and load data as one
+  trace source or two.
 
-**Build and test gaps.** `reconverse-linux-x86_64 cuda` builds (charm
-#3998), but charm4py's CI has no CUDA job and the PyPI wheels have no CUDA.
-HIP: HAPI is portable (`hapi_portable.h`), charm4py's Cython layer only
-checks a `HAVE_CUDA_BUILD` flag, so a HIP build is untested.
+## 6. Docs and outreach
 
-**Proposed order of work.**
-1. Verify GPU LB from charm4py on Delta (one process per GPU, jacobi-style
-   example with numba kernels, `+balancer GreedyRefineCentralGPULB`); add
-   the example and a docs paragraph. Small, mostly a test.
-2. Issue #309: device-to-device Ext API on recharm, Python side via
-   `__cuda_array_interface__`; port the #208 jacobi3d example. Decide the
-   owner (Advait? Aditya?) and whether channels-only is the first cut.
-3. Device-aware migration: have charm4py's pup put device arrays in the
-   device region instead of pickling them, and set `gpuPupSize`.
-4. A CUDA CI job (self-hosted or Delta cron) and a `cuda` wheel variant,
-   or document source builds as the only path.
+- docs/running.rst: Ctrl-C behaviour after #332 (up to 100 ms on an idle
+  job, atexit handlers do not run), and the launcher usage after #331.
+- Fold the IPDPS 2026 tutorial material into docs/tutorial.rst or link it.
+- A citable description of 2.0 (the 2019 paper describes the 1.x design);
+  Zenodo DOI (#172).
 
-## 6. Docs, tutorial, outreach
+## 7. People and review
 
-- Fold the IPDPS 2026 tutorial materials (charm4py-tutorial2026) into
-  docs/tutorial.rst or link them; the Docker container and Codespaces
-  setup from the tutorial are the easiest onboarding path.
-- Docs pages missing: appspector/load monitoring, steer (in #312), CCS
-  server API (#289 added code, is it documented?), Reconverse run idioms
-  (`+pe`, `lcrun`) vs charmrun.
-- Next tutorial or paper venue for charm4py itself (JLESC 2026 talk
-  exists; is there a journal/software paper to cite besides the 2019
-  one?). Zenodo DOI (#172) still open.
-
-## 7. People and ownership
-
-- Reviewer of record per area: core runtime/Cython (Ritvik), build and
-  wheels (Ritvik), live tools/CCS (Advait), GPU/numerics (Aditya), docs
-  (whoever changes the feature).
-- Review turnaround target for external PRs, so the 2021-2024 backlog
-  does not recur.
+- Reviewer of record: binding and CkDyn (Ritvik, Kale), build and wheels (Ritvik), launcher, live tools and CCS
+  (Advait), GPU (Aditya), docs (whoever changes the feature).
+- main requires one approving review. Target: a first review within three
+  working days, so that beta-fix pull requests do not wait two weeks as
+  #331 to #334 did.
