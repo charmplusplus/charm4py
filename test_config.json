@@ -346,6 +346,11 @@
         "path": "tests/thin/worker_args.py"
     },
     {
+        "path": "tests/thin/sigint.py",
+        "args": "+skip_cpu_topology",
+        "timeout_override": 300
+    },
+    {
         "path": "tests/thin/nodegroup.py"
     },
     {

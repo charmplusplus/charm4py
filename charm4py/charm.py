@@ -14,6 +14,7 @@ import time
 import gc
 import ctypes
 from collections import defaultdict
+import signal
 import traceback
 from . import _ckdyn
 from . import chare
@@ -332,6 +333,11 @@ class Charm(object):
             interactive mode forward it to PE 0. """
         if error is None:
             error = sys.exc_info()[1]
+        if isinstance(error, KeyboardInterrupt) and not self.interactive:
+            # Ctrl-C: end this process as SIGINT ends a program, without an abort
+            # (exit status 130; the launcher stops the rest of the job), after
+            # printing the traceback on stderr as hook_abort does
+            _ckdyn.die_of_sigint(error)
         if not self.interactive:
             if hasattr(error, 'remote_stacktrace'):
                 origin, stacktrace = error.remote_stacktrace
@@ -762,6 +768,10 @@ class Charm(object):
     def registerMainModule(self):
         self._myPe   = _ckdyn.my_pe()
         self._numPes = _ckdyn.num_pes()
+        if self.interactive and self._myPe != 0:
+            # Ctrl-C is for the console on PE 0, but charmrun.start passes it to every
+            # process: here it would end the job when this PE next runs Python code
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
 
         # Charm++ library captures stdout/stderr. here we reset the streams with a buffering
         # policy that ensures that messages reach Charm++ in a timely fashion
@@ -990,7 +1000,9 @@ class Charm(object):
 
         self.lb_requested = '+balancer' in sys.argv
         _ckdyn.init(self, self.options)
-        _ckdyn.start(sys.argv)
+        # the signal poll runs Python's signal handlers while the scheduler waits (Ctrl-C
+        # stops an idle job); in interactive mode the console handles Ctrl-C
+        _ckdyn.start(sys.argv, signals=not self.interactive)
 
     # Charm class contribute function used by Array, Group and sections for reductions.
     # 'section' is a section proxy or a section id (proxy.section[1]); a branch of a
