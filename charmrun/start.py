@@ -3,6 +3,17 @@ import os
 import os.path
 
 
+USAGE = """
+usage: python -m charmrun.start [+pN] [options] program.py [arguments]
+       python -m charmrun.start [+pN] [options] [python options] -m module [arguments]
+       python -m charmrun.start [+pN] ++interactive
+
+Starts N processes of a Charm4py program on this machine, one PE each
+(default N=1). Charm++ options (+x and ++x, such as ++server ++server-port
+1234) may come before or after the program; arguments after the program
+are passed to it. ++interactive starts the interactive shell.
+"""
+
 def executable_is_python(args):
     """
     Determines whether the first executable passed to args is a
@@ -26,44 +37,6 @@ def executable_is_python(args):
     return True
 
 
-def nodelist_islocal(filename, regexp):
-    if not os.path.exists(filename):
-        # it is an error if filename doesn't exist, but I'll let charmrun print
-        # the error. don't add ++local so that charmrun detects it
-        return False
-    with open(filename, 'r') as f:
-        for line in f:
-            m = regexp.search(line)
-            if m is not None and m.group(1) not in {'localhost', '127.0.0.1'}:
-                return False
-    return True
-
-
-def checkNodeListLocal(args):
-    import re
-    regexp = re.compile(r"^\s*host\s+(\S+)\s*$")
-
-    try:
-        i = args.index('++nodelist')
-    except ValueError:
-        i = -1
-    if i != -1:
-        return nodelist_islocal(args[i+1], regexp)
-
-    if 'NODELIST' in os.environ:
-        return nodelist_islocal(os.environ['NODELIST'], regexp)
-
-    nodelist_cur_dir = os.path.join(os.getcwd(), 'nodelist')
-    if os.path.exists(nodelist_cur_dir):
-        return nodelist_islocal(nodelist_cur_dir, regexp)
-
-    nodelist_home_dir = os.path.join(os.path.expanduser('~'), '.nodelist')
-    if os.path.exists(nodelist_home_dir):
-        return nodelist_islocal(nodelist_home_dir, regexp)
-
-    return True
-
-
 def reconverse_runtime_is_installed():
     package_root = os.path.dirname(os.path.dirname(__file__))
     library_dir = os.path.join(package_root, 'charm4py', '.libs')
@@ -71,6 +44,108 @@ def reconverse_runtime_is_installed():
                for filename in ('reconverse',
                                 'libcharm4py_reconverse.dylib',
                                 'libcharm4py_reconverse.so'))
+
+
+# options before the program that always take the next token as their value
+VALUE_OPTIONS = {'+p', '+pe', '++server-port', '++server-auth', '+balancer', '+restart',
+                 '+libcharm_interface', '+LBPeriod', '+pemap', '+traceroot', '+logsize'}
+# options that take the next token as their value when it is an integer
+# (+LBDebug and +LBDebug 2 both work)
+INT_VALUE_OPTIONS = {'+LBDebug'}
+# options before the program that take no value
+FLAG_OPTIONS = {'++local', '++server', '++quiet', '++interactive'}
+
+
+def looks_like_program(arg):
+    """Whether ``arg``, given after Charm++ options, can start the program: a
+    Python option (``-m mod``, ``-u``...), a .py file, or an executable file."""
+    if arg.startswith('-') or arg.endswith('.py'):
+        return True
+    return os.path.isfile(arg) and os.access(arg, os.X_OK)
+
+
+def is_known_option(arg):
+    """Whether program_first knows if ``arg`` takes a value: +pN, +peN and the
+    options of VALUE_OPTIONS, INT_VALUE_OPTIONS and FLAG_OPTIONS."""
+    return (arg in VALUE_OPTIONS or arg in INT_VALUE_OPTIONS or arg in FLAG_OPTIONS or
+            (arg.startswith('+pe') and arg[3:].isdigit()) or
+            (arg.startswith('+p') and arg[2:].isdigit()))
+
+
+def program_first(args):
+    """Puts the program first, as Python and the runtime need it.
+
+    Charm++ options (``+x``, ``++x`` and their values) given before the program
+    are moved after the program's arguments, where the runtime reads them from
+    argv: ``+p2 ++server x.py a`` becomes ``x.py a +p2 ++server``. Values are
+    those of VALUE_OPTIONS, and an integer after one of INT_VALUE_OPTIONS.
+    After only known options (is_known_option), the next token is the
+    program. After an unknown option, a token is taken as its value unless it
+    looks like a program (looks_like_program); if none does, the first one is
+    taken as the program, so that Python reports it.
+    ``++interactive`` before the program stands for ``-m charm4py.interactive``.
+    The program's own arguments are not changed.
+
+    Limits: an option given before the program ends up after the program's
+    arguments, so of a duplicate (``+p2 x.py +p5``) the one before the program
+    wins, where the last one used to. After an unknown option, a program
+    that is not a .py file or an executable file (an extension-less script, a
+    wrapper command named without its path, such as ``perf``) is taken as
+    that option's value: put the program first, or give only known options
+    before it.
+
+    Returns the new argument list, or None if no program was given."""
+    if not args:
+        return None
+    if not args[0].startswith('+'):
+        return list(args)
+    first_value = None
+    only_known = True   # only known options so far
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg.startswith('+'):
+            only_known = only_known and is_known_option(arg)
+            if arg in VALUE_OPTIONS or (arg in INT_VALUE_OPTIONS and index + 1 < len(args)
+                                        and args[index + 1].lstrip('-').isdigit()):
+                index += 1
+        elif only_known or looks_like_program(arg):
+            break
+        elif first_value is None:
+            first_value = index
+        index += 1
+    index = min(index, len(args))
+    options = args[:index]
+    if '++interactive' in options:
+        if index < len(args):
+            raise ValueError('++interactive starts the interactive shell, and takes no '
+                             'program (' + args[index] + ')')
+        return ['-m', 'charm4py.interactive'] + [arg for arg in args if arg != '++interactive']
+    if index == len(args):
+        if first_value is None:
+            return None
+        index = first_value
+    return args[index:] + args[:index]
+
+
+def runtime_not_found_message():
+    """What start() prints when reconverse_runtime_is_installed() is false."""
+    package_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    library_dir = os.path.join(package_root, 'charm4py', '.libs')
+    message = ('charmrun: no Charm4py runtime next to this launcher (%s): %s has no '
+               'Reconverse library.\n' % (os.path.abspath(__file__), library_dir))
+    if not os.path.isfile(os.path.join(package_root, 'pyproject.toml')):
+        return message + 'This Charm4py installation is incomplete; reinstall Charm4py.'
+    if os.path.realpath(os.getcwd()) == os.path.realpath(package_root):
+        return message + (
+            'The current directory is an unbuilt Charm4py source tree, and Python imports '
+            'charmrun and charm4py from it rather than from an installed Charm4py. Run from '
+            'another directory to use the installed Charm4py, or build this tree in place '
+            'with "pip install -e ." (see docs/install.rst).')
+    return message + (
+        package_root + ' is an unbuilt Charm4py source tree. To use an installed Charm4py, '
+        'make sure that Python does not import this tree (it may be in PYTHONPATH), or build '
+        'this tree in place with "pip install -e ." (see docs/install.rst).')
 
 
 def reconverse_args(args):
@@ -225,41 +300,31 @@ def _launch_reconverse(num_pes, args, grace, pmi_dir):
 
 
 def start(args=None):
-    import subprocess
-
     if args is None or len(args) == 0:
         args = sys.argv[1:]
     else:
         args = list(args)
 
-    if '++interactive' in args and 'charm4py.interactive' not in args:
-        args += ['-m', 'charm4py.interactive']
-
-    if reconverse_runtime_is_installed():
-        try:
-            num_pes, args = reconverse_args(args)
-        except (ValueError, TypeError) as error:
-            print('Invalid Reconverse process count:', error)
-            return 1
-
-        return launch_reconverse(num_pes, args)
-
-    if '++local' not in args and '++mpiexec' not in args and checkNodeListLocal(args):
-        args.append('++local')
-
-    cmd = [os.path.join(os.path.dirname(__file__), 'charmrun')]
-    if executable_is_python(args):
-        # Note: sys.executable is the absolute path to the Python interpreter
-        # We only want to invoke the interpreter if the execution target is a
-        # Python file
-        cmd.append(sys.executable)  # for example: /usr/bin/python3
-    cmd.extend(args)
     try:
-        return subprocess.call(cmd)
-    except FileNotFoundError:
-        print('charmrun executable not found. You are running \"' + __file__ + '\"')
-        print('Make sure this is a built or installed version of charmrun')
+        args = program_first(args)
+    except ValueError as error:
+        print('charmrun:', error, file=sys.stderr)
+        return 2
+    if args is None or args[0] in ('-h', '--help'):
+        print(USAGE.strip('\n'), file=sys.stdout if args else sys.stderr)
+        return 0 if args else 2
+
+    if not reconverse_runtime_is_installed():
+        print(runtime_not_found_message(), file=sys.stderr)
         return 1
+
+    try:
+        num_pes, args = reconverse_args(args)
+    except (ValueError, TypeError) as error:
+        print('Invalid Reconverse process count:', error)
+        return 1
+
+    return launch_reconverse(num_pes, args)
 
 
 if __name__ == '__main__':
