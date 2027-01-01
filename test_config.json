@@ -296,11 +296,13 @@
     },
     {
         "timeout_override": 480,
+        "requires": ["torch", "torchvision", "filelock"],
         "path": "examples/ray/parameter_server.py",
         "args": "sync"
     },
     {
         "timeout_override": 480,
+        "requires": ["torch", "torchvision", "filelock"],
         "path": "examples/ray/parameter_server.py",
         "args": "async"
     },
@@ -318,6 +320,7 @@
         "args": "300 -1 --NO-RENDER"
     },
     {
+        "requires": ["matplotlib"],
         "path": "examples/ray/mandelbrot/mandelbrot.py",
         "args": "100 100 10 10",
         "force_min_processes": 2
